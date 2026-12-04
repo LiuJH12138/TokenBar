@@ -12,6 +12,10 @@ final class TokenBarAppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
         }
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
@@ -60,7 +64,11 @@ struct TokenBarApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra {
+        let menuBarBinding = Binding<Bool>(
+            get: { coordinator.settings.showMenuBarExtra },
+            set: { coordinator.settings.showMenuBarExtra = $0 }
+        )
+        MenuBarExtra(isInserted: menuBarBinding) {
             PopoverContentView(
                 coordinator: coordinator,
                 onOpenWebLogin: openWebLogin,

@@ -38,7 +38,15 @@ import ServiceManagement
         didSet { defaults.set(customGeminiCredsPath, forKey: "customGeminiCredsPath") }
     }
     public var showFloatingHUD: Bool {
-        didSet { defaults.set(showFloatingHUD, forKey: "showFloatingHUD") }
+        didSet {
+            defaults.set(showFloatingHUD, forKey: "showFloatingHUD")
+            if !showFloatingHUD && !showMenuBarExtra {
+                showMenuBarExtra = true
+            }
+        }
+    }
+    public var showMenuBarExtra: Bool {
+        didSet { defaults.set(showMenuBarExtra, forKey: "showMenuBarExtra") }
     }
     public var hudDockEdge: HUDDockEdge {
         didSet { defaults.set(hudDockEdge.rawValue, forKey: "hudDockEdge") }
@@ -76,6 +84,7 @@ import ServiceManagement
         customAntigravityCLIPath = defaults.string(forKey: "customAntigravityCLIPath") ?? ""
         customGeminiCredsPath = defaults.string(forKey: "customGeminiCredsPath") ?? ""
         showFloatingHUD = defaults.object(forKey: "showFloatingHUD") as? Bool ?? true
+        showMenuBarExtra = defaults.object(forKey: "showMenuBarExtra") as? Bool ?? false
         hudDockEdge = defaults.string(forKey: "hudDockEdge").flatMap(HUDDockEdge.init(rawValue:)) ?? .left
         hudAlwaysShowPercent = defaults.object(forKey: "hudAlwaysShowPercent") as? Bool ?? false
         let rawRatio = defaults.object(forKey: "hudVerticalRatio") as? Double ?? 0.38

@@ -236,7 +236,7 @@ final class FloatingHUDController: NSObject {
 
         let hosting = NSHostingView(rootView: view)
         let fitting = hosting.fittingSize
-        let size = NSSize(width: max(372, fitting.width), height: max(206, fitting.height))
+        let size = NSSize(width: max(400, fitting.width), height: max(206, fitting.height))
 
         let wasVisible = inspectorPanel?.isVisible == true
         if inspectorPanel == nil {
@@ -258,7 +258,7 @@ final class FloatingHUDController: NSObject {
 
         inspectorPanel?.contentView = hosting
         inspectorPanel?.setContentSize(size)
-        repositionInspector(animated: wasVisible)
+        repositionInspector(animated: wasVisible, force: true)
         if !wasVisible, let panel = inspectorPanel {
             let targetFrame = panel.frame
             let slideOffset: CGFloat = coordinator.settings.hudDockEdge == .left ? -8 : 8
@@ -301,7 +301,7 @@ final class FloatingHUDController: NSObject {
     private func resizeInspectorToFit() {
         guard let inspector = inspectorPanel, inspector.isVisible, let hosting = inspector.contentView else { return }
         let fitting = hosting.fittingSize
-        let size = NSSize(width: max(372, fitting.width), height: max(206, fitting.height))
+        let size = NSSize(width: max(400, fitting.width), height: max(206, fitting.height))
         if abs(inspector.frame.width - size.width) > 2 || abs(inspector.frame.height - size.height) > 2 {
             inspector.setContentSize(size)
             repositionInspector(animated: true)
@@ -342,8 +342,8 @@ final class FloatingHUDController: NSObject {
         repositionInspector(animated: animated)
     }
 
-    private func repositionInspector(animated: Bool) {
-        guard let hud = hudPanel, let inspector = inspectorPanel, inspector.isVisible else { return }
+    private func repositionInspector(animated: Bool, force: Bool = false) {
+        guard let hud = hudPanel, let inspector = inspectorPanel, (force || inspector.isVisible) else { return }
         guard let screen = hud.screen ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
         let size = inspector.frame.size

@@ -145,10 +145,18 @@ struct SettingsView: View {
             }
 
             settingsGroup {
-                HStack(spacing: 8) {
-                    ForEach(MenuBarDisplayStyle.allCases, id: \.self) { style in
-                        menuBarStyleChip(style: style, selected: settings.menuBarStyle == style) {
-                            settings.menuBarStyle = style
+                Toggle("显示顶部菜单栏图标", isOn: $settings.showMenuBarExtra)
+                    .toggleStyle(.switch)
+                    .font(.system(size: 12.5, weight: .medium))
+
+                if settings.showMenuBarExtra {
+                    Divider().opacity(0.45)
+
+                    HStack(spacing: 8) {
+                        ForEach(MenuBarDisplayStyle.allCases, id: \.self) { style in
+                            menuBarStyleChip(style: style, selected: settings.menuBarStyle == style) {
+                                settings.menuBarStyle = style
+                            }
                         }
                     }
                 }

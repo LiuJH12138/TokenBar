@@ -78,7 +78,7 @@ struct ProviderInspectorView: View {
                 footerToolbar
             }
             .padding(16)
-            .frame(width: 368)
+            .frame(width: 396)
             .background {
                 AppleLiquidGlassBackground(cornerRadius: 18, isEmphasized: true)
             }

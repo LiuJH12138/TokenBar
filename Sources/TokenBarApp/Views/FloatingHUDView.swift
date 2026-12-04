@@ -93,6 +93,7 @@ struct FloatingHUDView: View {
                     Divider()
                     Button("偏好设置…") { onOpenSettings() }
                     Button("隐藏悬浮条") { onHideHUD() }
+                    Button("退出 TokenBar") { NSApp.terminate(nil) }
                 }
                 .animation(.spring(response: 0.28, dampingFraction: 0.82), value: isExpanded)
 

@@ -112,7 +112,7 @@ enum TokenBarPalette {
 /// Real behind-window macOS visual effect blur — gives genuine Apple translucent glass
 /// that refracts live wallpaper/windows underneath with zero heavy black fill or shadow.
 struct BehindWindowBlurView: NSViewRepresentable {
-    var material: NSVisualEffectView.Material = .hudWindow
+    var material: NSVisualEffectView.Material = .popover
     var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
 
     func makeNSView(context: Context) -> NSVisualEffectView {
@@ -141,7 +141,7 @@ struct AppleLiquidGlassBackground: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         ZStack {
-            BehindWindowBlurView(material: .hudWindow, blendingMode: .behindWindow)
+            BehindWindowBlurView(material: .popover, blendingMode: .behindWindow)
                 .clipShape(shape)
 
             // Whisper-light refractive glaze from top edge

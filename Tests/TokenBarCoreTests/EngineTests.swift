@@ -121,6 +121,7 @@ private func snapshot(_ windows: [QuotaWindow], kind: ProviderKind = .chatgpt,
         #expect(settings.enabledProviders == AppSettings.defaultEnabledProviders)
         #expect(settings.menuBarStyle == .barsAndPercent)
         #expect(settings.showFloatingHUD)
+        #expect(!settings.showMenuBarExtra)
         #expect(settings.hudDockEdge == .left)
         #expect(!settings.hudAlwaysShowPercent)
         settings.refreshIntervalMinutes = 2
@@ -128,6 +129,7 @@ private func snapshot(_ windows: [QuotaWindow], kind: ProviderKind = .chatgpt,
         settings.enabledProviders = []
         settings.menuBarStyle = .iconOnly
         settings.showFloatingHUD = false
+        #expect(settings.showMenuBarExtra) // auto-enabled so app remains reachable
         settings.hudDockEdge = .right
         settings.hudAlwaysShowPercent = true
         settings.hudVerticalRatio = 0.65
@@ -140,6 +142,7 @@ private func snapshot(_ windows: [QuotaWindow], kind: ProviderKind = .chatgpt,
         #expect(loaded.enabledProviders.isEmpty)
         #expect(loaded.menuBarStyle == .iconOnly)
         #expect(!loaded.showFloatingHUD)
+        #expect(loaded.showMenuBarExtra)
         #expect(loaded.hudDockEdge == .right)
         #expect(loaded.hudAlwaysShowPercent)
         #expect(abs(loaded.hudVerticalRatio - 0.65) < 0.001)
