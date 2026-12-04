@@ -29,7 +29,7 @@
 <br />
 
 <div align="center">
-  <img src="assets/preview-hud.svg" alt="TokenBar Apple Liquid Glass HUD Showcase" width="100%" />
+  <img src="assets/demo.gif" alt="TokenBar Apple Liquid Glass HUD Interactive Demo" width="100%" />
 </div>
 
 <br />
