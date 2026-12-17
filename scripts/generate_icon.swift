@@ -1,22 +1,14 @@
 #!/usr/bin/env swift
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 
-guard CommandLine.arguments.count >= 2 else {
-    fputs("Usage: generate_icon.swift <output-icns-path>\n", stderr)
-    exit(1)
+struct IconError: Error, CustomStringConvertible {
+    let description: String
 }
 
-let outputICNS = URL(fileURLWithPath: CommandLine.arguments[1])
-let tempDir = FileManager.default.temporaryDirectory
-    .appendingPathComponent("TokenBarIcon-\(UUID().uuidString)")
-let iconsetDir = tempDir.appendingPathComponent("TokenBar.iconset")
-
-try FileManager.default.createDirectory(at: iconsetDir, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: tempDir) }
-
-func renderIcon(pixelSize: Int) -> Data {
+func renderIcon(pixelSize: Int) throws -> Data {
     let s = CGFloat(pixelSize)
     let colorSpace = CGColorSpaceCreateDeviceRGB()
     guard let ctx = CGContext(
@@ -28,12 +20,19 @@ func renderIcon(pixelSize: Int) -> Data {
         space: colorSpace,
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
     ) else {
-        fatalError("Failed to create CGContext")
+        throw IconError(description: "Failed to create a \(pixelSize)px drawing context")
     }
 
     ctx.setAllowsAntialiasing(true)
     ctx.setShouldAntialias(true)
     ctx.interpolationQuality = .high
+
+    func gradient(_ colors: [CGColor], locations: [CGFloat]? = nil) throws -> CGGradient {
+        guard let result = CGGradient(colorsSpace: colorSpace, colors: colors as CFArray, locations: locations) else {
+            throw IconError(description: "Failed to create a gradient for the \(pixelSize)px image")
+        }
+        return result
+    }
 
     // macOS HIG standard inset (~9.8% each side)
     let inset = s * 0.098
@@ -63,46 +62,42 @@ func renderIcon(pixelSize: Int) -> Data {
         CGColor(red: 0.15, green: 0.17, blue: 0.23, alpha: 1.0),
         CGColor(red: 0.08, green: 0.09, blue: 0.13, alpha: 1.0),
         CGColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1.0),
-    ] as CFArray
-    if let bgGradient = CGGradient(colorsSpace: colorSpace, colors: bgColors, locations: [0.0, 0.55, 1.0]) {
-        ctx.drawLinearGradient(
-            bgGradient,
-            start: CGPoint(x: s * 0.5, y: bodyRect.maxY),
-            end: CGPoint(x: s * 0.5, y: bodyRect.minY),
-            options: []
-        )
-    }
+    ]
+    ctx.drawLinearGradient(
+        try gradient(bgColors, locations: [0.0, 0.55, 1.0]),
+        start: CGPoint(x: s * 0.5, y: bodyRect.maxY),
+        end: CGPoint(x: s * 0.5, y: bodyRect.minY),
+        options: []
+    )
 
     // Subtle radial ambient glow (top-left emerald, bottom-right azure)
     let topGlowColors = [
         CGColor(red: 0.20, green: 0.85, blue: 0.58, alpha: 0.20),
         CGColor(red: 0.20, green: 0.85, blue: 0.58, alpha: 0.0),
-    ] as CFArray
-    if let topGlow = CGGradient(colorsSpace: colorSpace, colors: topGlowColors, locations: [0, 1]) {
-        ctx.drawRadialGradient(
-            topGlow,
-            startCenter: CGPoint(x: bodyRect.minX + bodyRect.width * 0.28, y: bodyRect.maxY - bodyRect.height * 0.25),
-            startRadius: 0,
-            endCenter: CGPoint(x: bodyRect.minX + bodyRect.width * 0.28, y: bodyRect.maxY - bodyRect.height * 0.25),
-            endRadius: bodyRect.width * 0.68,
-            options: []
-        )
-    }
+    ]
+    let topCenter = CGPoint(x: bodyRect.minX + bodyRect.width * 0.28, y: bodyRect.maxY - bodyRect.height * 0.25)
+    ctx.drawRadialGradient(
+        try gradient(topGlowColors),
+        startCenter: topCenter,
+        startRadius: 0,
+        endCenter: topCenter,
+        endRadius: bodyRect.width * 0.68,
+        options: []
+    )
 
     let bottomGlowColors = [
         CGColor(red: 0.28, green: 0.58, blue: 1.0, alpha: 0.22),
         CGColor(red: 0.28, green: 0.58, blue: 1.0, alpha: 0.0),
-    ] as CFArray
-    if let bottomGlow = CGGradient(colorsSpace: colorSpace, colors: bottomGlowColors, locations: [0, 1]) {
-        ctx.drawRadialGradient(
-            bottomGlow,
-            startCenter: CGPoint(x: bodyRect.maxX - bodyRect.width * 0.24, y: bodyRect.minY + bodyRect.height * 0.26),
-            startRadius: 0,
-            endCenter: CGPoint(x: bodyRect.maxX - bodyRect.width * 0.24, y: bodyRect.minY + bodyRect.height * 0.26),
-            endRadius: bodyRect.width * 0.65,
-            options: []
-        )
-    }
+    ]
+    let bottomCenter = CGPoint(x: bodyRect.maxX - bodyRect.width * 0.24, y: bodyRect.minY + bodyRect.height * 0.26)
+    ctx.drawRadialGradient(
+        try gradient(bottomGlowColors),
+        startCenter: bottomCenter,
+        startRadius: 0,
+        endCenter: bottomCenter,
+        endRadius: bodyRect.width * 0.65,
+        options: []
+    )
 
     // Frosted glass inner card plate
     let plateInset = bodyRect.width * 0.135
@@ -132,7 +127,7 @@ func renderIcon(pixelSize: Int) -> Data {
         markerFraction: CGFloat,
         startColor: CGColor,
         endColor: CGColor
-    ) {
+    ) throws {
         let trackRect = CGRect(x: barX, y: y, width: barWidth, height: barHeight)
         let trackRadius = barHeight * 0.5
         let trackPath = CGPath(roundedRect: trackRect, cornerWidth: trackRadius, cornerHeight: trackRadius, transform: nil)
@@ -150,14 +145,12 @@ func renderIcon(pixelSize: Int) -> Data {
         ctx.saveGState()
         ctx.addPath(fillPath)
         ctx.clip()
-        if let grad = CGGradient(colorsSpace: colorSpace, colors: [startColor, endColor] as CFArray, locations: [0, 1]) {
-            ctx.drawLinearGradient(
-                grad,
-                start: CGPoint(x: fillRect.minX, y: fillRect.midY),
-                end: CGPoint(x: fillRect.maxX, y: fillRect.midY),
-                options: []
-            )
-        }
+        ctx.drawLinearGradient(
+            try gradient([startColor, endColor]),
+            start: CGPoint(x: fillRect.minX, y: fillRect.midY),
+            end: CGPoint(x: fillRect.maxX, y: fillRect.midY),
+            options: []
+        )
         // Soft top highlight on capsule
         ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.22))
         ctx.fill(CGRect(x: fillRect.minX, y: fillRect.midY + barHeight * 0.12, width: fillRect.width, height: barHeight * 0.35))
@@ -180,7 +173,7 @@ func renderIcon(pixelSize: Int) -> Data {
     }
 
     // Top bar: ChatGPT emerald/mint (74% left, marker at 50%)
-    drawQuotaBar(
+    try drawQuotaBar(
         y: topBarY,
         fillFraction: 0.74,
         markerFraction: 0.50,
@@ -189,7 +182,7 @@ func renderIcon(pixelSize: Int) -> Data {
     )
 
     // Bottom bar: Gemini sapphire/cyan (58% left, marker at 32%)
-    drawQuotaBar(
+    try drawQuotaBar(
         y: bottomBarY,
         fillFraction: 0.58,
         markerFraction: 0.32,
@@ -208,45 +201,67 @@ func renderIcon(pixelSize: Int) -> Data {
     ctx.restoreGState()
 
     guard let image = ctx.makeImage() else {
-        fatalError("Failed to make CGImage")
+        throw IconError(description: "Failed to render the \(pixelSize)px image")
     }
     let bitmap = NSBitmapImageRep(cgImage: image)
     guard let pngData = bitmap.representation(using: .png, properties: [:]) else {
-        fatalError("Failed to encode PNG")
+        throw IconError(description: "Failed to encode the \(pixelSize)px PNG")
     }
     return pngData
 }
 
-let sizes: [(String, Int)] = [
-    ("icon_16x16.png", 16),
-    ("icon_16x16@2x.png", 32),
-    ("icon_32x32.png", 32),
-    ("icon_32x32@2x.png", 64),
-    ("icon_128x128.png", 128),
-    ("icon_128x128@2x.png", 256),
-    ("icon_256x256.png", 256),
-    ("icon_256x256@2x.png", 512),
-    ("icon_512x512.png", 512),
-    ("icon_512x512@2x.png", 1024),
-]
-
-for (filename, px) in sizes {
-    let data = renderIcon(pixelSize: px)
-    try data.write(to: iconsetDir.appendingPathComponent(filename))
+func removeTemporaryItem(_ url: URL) {
+    do {
+        try FileManager.default.removeItem(at: url)
+    } catch {
+        fputs("Warning: Failed to clean up \(url.path): \(error)\n", stderr)
+    }
 }
 
-let parentDir = outputICNS.deletingLastPathComponent()
-try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+func generateIcon(at output: URL) throws {
+    let files = FileManager.default
+    let iconset = files.temporaryDirectory.appendingPathComponent("TokenBarIcon-\(UUID()).iconset")
+    try files.createDirectory(at: iconset, withIntermediateDirectories: false)
+    defer { removeTemporaryItem(iconset) }
 
-let proc = Process()
-proc.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
-proc.arguments = ["-c", "icns", iconsetDir.path, "-o", outputICNS.path]
-try proc.run()
-proc.waitUntilExit()
+    for size in [16, 32, 128, 256, 512] {
+        let name = "icon_\(size)x\(size)"
+        try renderIcon(pixelSize: size).write(to: iconset.appendingPathComponent("\(name).png"))
+        try renderIcon(pixelSize: size * 2).write(to: iconset.appendingPathComponent("\(name)@2x.png"))
+    }
 
-if proc.terminationStatus != 0 {
-    fputs("iconutil failed with status \(proc.terminationStatus)\n", stderr)
-    exit(proc.terminationStatus)
+    let parent = output.deletingLastPathComponent()
+    try files.createDirectory(at: parent, withIntermediateDirectories: true)
+    let temporary = parent.appendingPathComponent(".TokenBarIcon-\(UUID()).icns")
+    defer {
+        if files.fileExists(atPath: temporary.path) { removeTemporaryItem(temporary) }
+    }
+
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
+    process.arguments = ["-c", "icns", iconset.path, "-o", temporary.path]
+    try process.run()
+    process.waitUntilExit()
+    guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+        throw IconError(description: "iconutil failed with status \(process.terminationStatus)")
+    }
+    guard try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 > 0 else {
+        throw IconError(description: "iconutil produced an empty icon")
+    }
+    // A same-directory rename replaces an existing icon without unlinking it first.
+    guard Darwin.rename(temporary.path, output.path) == 0 else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: output.path])
+    }
 }
 
-print("Generated icon at \(outputICNS.path)")
+do {
+    guard CommandLine.arguments.count == 2, !CommandLine.arguments[1].isEmpty else {
+        throw IconError(description: "Usage: generate_icon.swift <output-icns-path>")
+    }
+    let output = URL(fileURLWithPath: CommandLine.arguments[1])
+    try generateIcon(at: output)
+    print("Generated icon at \(output.path)")
+} catch {
+    fputs("Error: \(error)\n", stderr)
+    exit(1)
+}

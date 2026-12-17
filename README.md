@@ -5,7 +5,7 @@
 
   <p>
     <strong>为多模型订阅用户打造的 macOS 原生 AI 额度悬浮监控</strong><br />
-    Apple Liquid Glass 侧边圆环 HUD · 零顶部菜单栏打扰 · 实时消耗速率与重置回满提醒
+    Apple Liquid Glass 侧边圆环 HUD · 零顶部菜单栏打扰 · 实时消耗速率与额度重置提醒
   </p>
 
   <p>
@@ -63,7 +63,7 @@
   <tr>
     <td width="50%">
       <h3>🧊 Apple Liquid Glass 透明悬浮 HUD</h3>
-      采用 macOS 原生 <code>NSVisualEffectView (.hudWindow + .behindWindow)</code> 实时柔焦折射底层壁纸与窗口，无厚重黑底与黑阴影，自动适配系统深浅色模式。
+      采用 macOS 原生 <code>NSVisualEffectView (.popover + .behindWindow)</code> 模糊背后的壁纸与窗口，叠加 Apple Liquid Glass 质感渐变，自动适配系统深浅色模式。
     </td>
     <td width="50%">
       <h3>⚡ 实时消耗速率与重置预估</h3>
@@ -73,11 +73,11 @@
   <tr>
     <td width="50%">
       <h3>📊 24h 分段消耗柱状图</h3>
-      独立本地历史引擎持久化记录 48 小时配额变化，点击圆环即可悬停回溯过去 24 小时每小时的消耗波峰。
+      本地历史引擎最多保留 48 小时的配额变化。点击圆环后，在柱状图上悬停即可逐小时查看过去 24 小时的消耗量。
     </td>
     <td width="50%">
-      <h3>🔔 重置回满定向提醒</h3>
-      在每个重置时间点后自动补刷，一旦额度恢复至 100% 立即推送 macOS 系统通知；另支持低额度自定义阈值预警与开机自启动。
+      <h3>🔔 额度重置恢复提醒</h3>
+      TokenBar 会在预定重置时间后自动刷新。检测到额度重置并恢复至接近满额时，会按通知设置发送提醒。你也可以自定义低额度预警阈值。
     </td>
   </tr>
   <tr>
@@ -100,7 +100,7 @@
 | :--- | :--- | :--- | :--- |
 | **ChatGPT** | 自动复用 `~/.codex/auth.json` | 5 小时窗口、7 天配额、代码审查、附加额度与精确重置时间 | 零额外配置，自动关联 |
 | **Antigravity（反重力）** | 官方无交互 `agy -p /usage --output-format json` | **Gemini 模型组**与 **Claude / GPT 模型组**的 5 小时 & 7 天配额 | 零 Token 消耗，自动禁用后台自更新 |
-| **Gemini 网页版** | 内置共享登录态 Safari WebKit（`gemini.google.com/usage`） | 网页端各配额窗口百分比与重置时间 | 内置原生登录窗口，后台常驻热视图稳定同步 |
+| **Gemini 网页版** | 复用应用内共享的 WebKit 登录态访问 `gemini.google.com/usage` | 网页端各配额窗口百分比与重置时间 | 首次使用时在 TokenBar 内登录 |
 | **Gemini 本机（旧版）** | `~/.gemini/oauth_creds.json` / macOS 钥匙串 | Gemini Pro / Flash 模型级配额 | 默认折叠，企业/Workspace 用户可在设置开启 |
 
 ---
@@ -129,7 +129,19 @@ cp -R build/TokenBar.app /Applications/
 open -a /Applications/TokenBar.app
 ```
 
-> **提示**：首次打开后，可在菜单栏 **TokenBar → 齿轮 → 通用** 中开启「开机自动启动」，并在 **通知** 中点击「发送测试通知」授予系统通知权限。
+> **首次启动**时，顶部菜单栏图标默认关闭。通过 **右键悬浮胶囊 → 偏好设置 → 通用** 可开启「显示顶部菜单栏图标」或「开机自动启动」。在 **通知** 中点击「发送测试通知」，按系统提示允许通知。
+
+### 可选打包参数
+
+| 环境变量 | 默认值 | 可选值 |
+| :--- | :--- | :--- |
+| `VERSION` | `1.0.0` | 以点分隔的三段数字 |
+| `BUILD_NUMBER` | `1` | 不带前导零的正整数 |
+| `ARCHS` | `native`（本机） | `arm64`、`x86_64` 或 `universal`（同时支持 Apple 芯片和 Intel 处理器） |
+
+```bash
+VERSION=1.2.3 BUILD_NUMBER=42 ARCHS=universal ./scripts/build_app.sh
+```
 
 ### 快捷操作
 
@@ -157,14 +169,16 @@ open -a /Applications/TokenBar.app
 ```text
 TokenBar/
 ├── Package.swift
+├── .github/workflows/ci.yml             # macOS 测试、构建、打包与签名验证
 ├── assets/
+│   ├── demo.gif                         # README 交互演示动图
 │   ├── icon.svg                         # 矢量应用图标
-│   └── preview-hud.svg                  # README 交互演示图
+│   └── preview-hud.svg                  # 悬浮 HUD 静态预览图
 ├── scripts/
-│   ├── generate_icon.swift              # 自动生成 macOS .icns 图标
+│   ├── generate_icon.swift              # 程序化绘制 macOS .icns 图标
 │   └── build_app.sh                     # Release 编译、打包与签名脚本
 ├── Sources/
-│   ├── TokenBarCore/                    # 纯本地核心引擎（无 UI 依赖）
+│   ├── TokenBarCore/                    # 核心引擎（模型、数据源与调度；含 Gemini 网页 WebKit 抓取）
 │   │   ├── Models/QuotaModels.swift     # 统一配额、窗口、速率与重置模型
 │   │   ├── Providers/                   # ChatGPT / Antigravity / Gemini Web / Gemini Local
 │   │   └── Engine/                      # 调度协调、历史速率存储、重置检测、推荐与通知
@@ -174,7 +188,7 @@ TokenBar/
 │       ├── Components/                  # 矢量品牌图标、圆环组件、双维度进度条
 │       └── Views/                       # 悬浮胶囊 HUD、详情卡、菜单栏弹窗、设置与登录窗
 └── Tests/
-    └── TokenBarCoreTests/               # 24 项核心单元测试（解析、速率、重置与协调器）
+    └── TokenBarCoreTests/               # 核心单元测试套件
 ```
 
 ---
