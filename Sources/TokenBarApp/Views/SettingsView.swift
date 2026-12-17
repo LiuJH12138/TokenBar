@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 import TokenBarCore
 import UniformTypeIdentifiers
@@ -19,20 +20,31 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
+@MainActor @Observable
+final class SettingsPresentation {
+    var selectedTab: SettingsTab = .general
+    var webSessionCleared = false
+}
+
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
+    private var presentation = SettingsPresentation()
+    private weak var settings: AppSettings?
 
     func show(coordinator: QuotaCoordinator, initialTab: SettingsTab = .general, onOpenWebLogin: @escaping () -> Void) {
+        presentation.selectedTab = initialTab
         if let existing = window {
+            if existing.isMiniaturized { existing.deminiaturize(nil) }
             NSApp.activate(ignoringOtherApps: true)
             existing.makeKeyAndOrderFront(nil)
             return
         }
 
+        settings = coordinator.settings
         let rootView = SettingsView(
             coordinator: coordinator,
-            initialTab: initialTab,
+            presentation: presentation,
             onOpenWebLogin: onOpenWebLogin
         )
         let hosting = NSHostingController(rootView: rootView)
@@ -53,38 +65,59 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         win.makeKeyAndOrderFront(nil)
     }
 
+    func webLoginWillOpen() {
+        presentation.webSessionCleared = false
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        settings?.refreshLaunchAtLoginStatus()
+    }
+
+    func windowDidBecomeMain(_ notification: Notification) {
+        settings?.refreshLaunchAtLoginStatus()
+    }
+
     func windowWillClose(_ notification: Notification) {
         window = nil
+        settings = nil
+        presentation = SettingsPresentation()
     }
 }
 
 struct SettingsView: View {
     let coordinator: QuotaCoordinator
+    @Bindable var presentation: SettingsPresentation
     let onOpenWebLogin: () -> Void
 
-    @State private var selectedTab: SettingsTab
+    @State private var antigravityPathDraft: String
+    @State private var geminiPathDraft: String
     @State private var keychainTokenInput = ""
     @State private var keychainFeedback: String?
-    @State private var hasStoredKeychainToken = false
-    @State private var webSessionCleared = false
-    @State private var testNotificationSent = false
+    @State private var hasStoredKeychainToken: Bool?
+    @State private var keychainBusy = false
+    @State private var clearingWebSession = false
+    @State private var sendingNotification = false
+    @State private var notificationResult: NotificationDeliveryResult?
 
-    init(coordinator: QuotaCoordinator, initialTab: SettingsTab = .general, onOpenWebLogin: @escaping () -> Void) {
+    init(coordinator: QuotaCoordinator, presentation: SettingsPresentation, onOpenWebLogin: @escaping () -> Void) {
         self.coordinator = coordinator
+        self.presentation = presentation
         self.onOpenWebLogin = onOpenWebLogin
-        _selectedTab = State(initialValue: initialTab)
+        _antigravityPathDraft = State(initialValue: coordinator.settings.customAntigravityCLIPath)
+        _geminiPathDraft = State(initialValue: coordinator.settings.customGeminiCredsPath)
     }
 
     var body: some View {
-        @Bindable var settings = coordinator.settings
+        let settings = coordinator.settings
 
         VStack(spacing: 0) {
-            Picker("", selection: $selectedTab) {
+            Picker("设置类别", selection: $presentation.selectedTab) {
                 ForEach(SettingsTab.allCases) { tab in
                     Label(tab.rawValue, systemImage: tab.symbol).tag(tab)
                 }
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
 
@@ -92,7 +125,7 @@ struct SettingsView: View {
 
             ScrollView {
                 Group {
-                    switch selectedTab {
+                    switch presentation.selectedTab {
                     case .general:
                         generalTab(settings: settings)
                     case .providers:
@@ -105,8 +138,13 @@ struct SettingsView: View {
             }
         }
         .frame(width: 470, height: 420)
-        .onAppear {
-            hasStoredKeychainToken = (try? KeychainStore().readToken()) != nil
+        .onChange(of: coordinator.snapshots[.geminiWeb]) { _, _ in
+            presentation.webSessionCleared = false
+        }
+        .task(id: presentation.webSessionCleared) {
+            guard presentation.webSessionCleared else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            presentation.webSessionCleared = false
         }
     }
 
@@ -119,7 +157,11 @@ struct SettingsView: View {
                 Toggle("桌面侧边悬浮胶囊", isOn: $settings.showFloatingHUD)
                     .toggleStyle(.switch)
                     .font(.system(size: 12.5, weight: .medium))
+                    .disabled(!settings.showMenuBarExtra)
 
+                if !settings.showMenuBarExtra {
+                    entryHint("要隐藏悬浮条，请先开启菜单栏图标。")
+                }
                 if settings.showFloatingHUD {
                     Divider().opacity(0.45)
 
@@ -148,7 +190,11 @@ struct SettingsView: View {
                 Toggle("显示顶部菜单栏图标", isOn: $settings.showMenuBarExtra)
                     .toggleStyle(.switch)
                     .font(.system(size: 12.5, weight: .medium))
+                    .disabled(!settings.showFloatingHUD)
 
+                if !settings.showFloatingHUD {
+                    entryHint("要隐藏菜单栏图标，请先开启悬浮条。")
+                }
                 if settings.showMenuBarExtra {
                     Divider().opacity(0.45)
 
@@ -178,17 +224,27 @@ struct SettingsView: View {
 
                 Divider().opacity(0.45)
 
-                Toggle("开机自动启动", isOn: $settings.launchAtLogin)
+                Toggle("登录时自动启动", isOn: $settings.launchAtLogin)
                     .toggleStyle(.switch)
                     .font(.system(size: 12.5, weight: .medium))
 
                 if let msg = settings.loginStatusMessage {
                     Text(msg)
                         .font(.system(size: 11))
-                        .foregroundStyle(Color(nsColor: .systemOrange))
+                        .glassForeground(Color(nsColor: .systemOrange))
+                }
+                if settings.launchAtLoginRequiresApproval {
+                    Button("打开系统登录项设置") { SMAppService.openSystemSettingsLoginItems() }
+                        .controlSize(.small)
                 }
             }
         }
+    }
+
+    private func entryHint(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
     }
 
     private func menuBarStyleChip(style: MenuBarDisplayStyle, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -212,6 +268,8 @@ struct SettingsView: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(style.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -232,7 +290,7 @@ struct SettingsView: View {
                     miniPreviewBar(fraction: 1.0, color: Color(nsColor: .systemIndigo))
                 }
                 .frame(width: 16)
-                Text("94·62")
+                Text("88·62·100")
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
             }
         case .iconOnly:
@@ -254,8 +312,7 @@ struct SettingsView: View {
     // MARK: - Providers
 
     private func providersTab(settings: AppSettings) -> some View {
-        @Bindable var settings = settings
-        return VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
             providerSettingsCard(
                 kind: .chatgpt,
                 sourceHint: "~/.codex/auth.json",
@@ -278,18 +335,18 @@ struct SettingsView: View {
             ) {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 6) {
-                        TextField("~/.local/bin/agy", text: $settings.customAntigravityCLIPath)
+                        TextField("~/.local/bin/agy", text: $antigravityPathDraft)
+                            .accessibilityLabel("Antigravity CLI 路径")
+                            .onSubmit { applyAntigravityPath() }
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11, design: .monospaced))
 
                         Button("选择…") {
-                            chooseAntigravityCLIFile(settings: settings)
+                            chooseAntigravityCLIFile()
                         }
                         .controlSize(.small)
 
-                        Button("检测") {
-                            Task { await coordinator.refresh(provider: .antigravity) }
-                        }
+                        Button("检测") { applyAntigravityPath() }
                         .controlSize(.small)
                     }
                     statusDotLabel(for: .antigravity)
@@ -302,24 +359,26 @@ struct SettingsView: View {
                 isEnabled: providerBinding(.geminiWeb, settings: settings)
             ) {
                 HStack(spacing: 8) {
-                    Button("登录 / 查看用量页") {
-                        onOpenWebLogin()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    Button("登录 / 查看用量页", action: onOpenWebLogin)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(clearingWebSession)
 
                     Button("清除会话") {
+                        clearingWebSession = true
                         Task {
                             await GeminiWebFetcher.shared.clearWebSession()
-                            webSessionCleared = true
+                            clearingWebSession = false
+                            presentation.webSessionCleared = true
                             await coordinator.refresh(provider: .geminiWeb)
                         }
                     }
                     .controlSize(.small)
+                    .disabled(clearingWebSession)
 
                     Spacer()
 
-                    if webSessionCleared {
+                    if presentation.webSessionCleared {
                         Text("已清除")
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
@@ -336,38 +395,58 @@ struct SettingsView: View {
             ) {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 6) {
-                        TextField("~/.gemini/oauth_creds.json", text: $settings.customGeminiCredsPath)
+                        TextField("~/.gemini/oauth_creds.json", text: $geminiPathDraft)
+                            .accessibilityLabel("Gemini 凭证路径")
+                            .onSubmit { applyGeminiPath() }
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11, design: .monospaced))
 
-                        Button("选择…") {
-                            chooseGeminiCredsFile(settings: settings)
-                        }
-                        .controlSize(.small)
-                    }
-
-                    HStack(spacing: 6) {
-                        SecureField(hasStoredKeychainToken ? "已保存钥匙串 Token" : "OAuth Access Token", text: $keychainTokenInput)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11))
-
-                        Button("保存") { saveKeychainToken() }
+                        Button("选择…") { chooseGeminiCredsFile() }
                             .controlSize(.small)
-                            .disabled(keychainTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                        if hasStoredKeychainToken {
-                            Button("清除", role: .destructive) { deleteKeychainToken() }
-                                .controlSize(.small)
-                        }
+                        Button("检测") { applyGeminiPath() }
+                            .controlSize(.small)
                     }
+                    statusDotLabel(for: .geminiLocal)
 
-                    if let feedback = keychainFeedback {
-                        Text(feedback)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
+                    keychainSection
+                        .onAppear { performKeychain(.read) }
+                }
+            }
+        }
+    }
+
+    private var keychainSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                SecureField("OAuth Access Token", text: $keychainTokenInput)
+                    .accessibilityLabel("Gemini OAuth Access Token")
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11))
+                let trimmed = keychainTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                Button("保存") { performKeychain(.save(trimmed)) }
+                    .controlSize(.small)
+                    .disabled(trimmed.isEmpty)
+                if hasStoredKeychainToken == true {
+                    Button("清除", role: .destructive) { performKeychain(.delete) }
+                        .controlSize(.small)
+                }
+            }
+            .disabled(keychainBusy)
+
+            HStack(spacing: 6) {
+                if keychainBusy {
+                    ProgressView().controlSize(.mini)
+                    Text("正在访问钥匙串…")
+                } else if let keychainFeedback {
+                    Text(keychainFeedback)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if hasStoredKeychainToken == nil {
+                        Button("重试") { performKeychain(.read) }.controlSize(.small)
                     }
                 }
             }
+            .font(.system(size: 10.5))
+            .foregroundStyle(.secondary)
         }
     }
 
@@ -421,7 +500,7 @@ struct SettingsView: View {
 
                 Spacer()
 
-                Toggle("", isOn: isEnabled)
+                Toggle("启用 \(kind.displayName)", isOn: isEnabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
@@ -462,6 +541,8 @@ struct SettingsView: View {
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                         Slider(value: $settings.lowQuotaThresholdPercent, in: 5...30, step: 5)
+                            .accessibilityLabel("低额度预警阈值")
+                            .accessibilityValue("\(Int(settings.lowQuotaThresholdPercent))%")
                         Text("\(Int(settings.lowQuotaThresholdPercent))%")
                             .font(.system(size: 12, weight: .semibold, design: .monospaced))
                             .frame(width: 34, alignment: .trailing)
@@ -471,21 +552,47 @@ struct SettingsView: View {
 
             HStack(spacing: 10) {
                 Button("发送测试通知") {
+                    sendingNotification = true
+                    notificationResult = nil
                     Task {
-                        await coordinator.sendTestNotification()
-                        testNotificationSent = true
+                        notificationResult = await coordinator.sendTestNotification()
+                        sendingNotification = false
                     }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .disabled(sendingNotification)
 
-                if testNotificationSent {
-                    Text("已发送")
+                if sendingNotification {
+                    ProgressView().controlSize(.mini)
+                } else if let notificationResult {
+                    notificationFeedback(notificationResult)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func notificationFeedback(_ result: NotificationDeliveryResult) -> some View {
+        switch result {
+        case .delivered:
+            Text("已发送")
+        case .unauthorized:
+            Text("通知未授权")
+            Button("打开通知设置") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            .controlSize(.small)
+        case .unsupportedEnvironment:
+            Text("请以 TokenBar.app 形式运行后再试。")
+        case .failed(let message):
+            Text("发送失败，\(message)")
         }
     }
 
@@ -501,7 +608,26 @@ struct SettingsView: View {
         }
     }
 
-    private func chooseAntigravityCLIFile(settings: AppSettings) {
+    // A changed path triggers the coordinator's settings observer. Only an unchanged path needs a manual retry.
+    private func applyAntigravityPath() {
+        antigravityPathDraft = antigravityPathDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if coordinator.settings.customAntigravityCLIPath != antigravityPathDraft {
+            coordinator.settings.customAntigravityCLIPath = antigravityPathDraft
+        } else {
+            Task { await coordinator.refresh(provider: .antigravity) }
+        }
+    }
+
+    private func applyGeminiPath() {
+        geminiPathDraft = geminiPathDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if coordinator.settings.customGeminiCredsPath != geminiPathDraft {
+            coordinator.settings.customGeminiCredsPath = geminiPathDraft
+        } else {
+            Task { await coordinator.refresh(provider: .geminiLocal) }
+        }
+    }
+
+    private func chooseAntigravityCLIFile() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -510,12 +636,12 @@ struct SettingsView: View {
         panel.directoryURL = URL.homeDirectory.appending(path: ".local/bin")
         panel.prompt = "选择"
         if panel.runModal() == .OK, let url = panel.url {
-            settings.customAntigravityCLIPath = url.path
-            Task { await coordinator.refresh(provider: .antigravity) }
+            antigravityPathDraft = url.path
+            applyAntigravityPath()
         }
     }
 
-    private func chooseGeminiCredsFile(settings: AppSettings) {
+    private func chooseGeminiCredsFile() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -525,33 +651,54 @@ struct SettingsView: View {
         panel.directoryURL = URL.homeDirectory.appending(path: ".gemini")
         panel.prompt = "选择"
         if panel.runModal() == .OK, let url = panel.url {
-            settings.customGeminiCredsPath = url.path
-            Task { await coordinator.refresh(provider: .geminiLocal) }
+            geminiPathDraft = url.path
+            applyGeminiPath()
         }
     }
 
-    private func saveKeychainToken() {
-        let trimmed = keychainTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        do {
-            try KeychainStore().saveToken(trimmed)
-            keychainTokenInput = ""
-            hasStoredKeychainToken = true
-            keychainFeedback = "已保存"
-            Task { await coordinator.refresh(provider: .geminiLocal) }
-        } catch {
-            keychainFeedback = "写入失败"
+    private enum KeychainOperation: Sendable {
+        case read, save(String), delete
+
+        var action: String {
+            switch self {
+            case .read: "读取"
+            case .save: "保存"
+            case .delete: "清除"
+            }
         }
     }
 
-    private func deleteKeychainToken() {
-        do {
-            try KeychainStore().deleteToken()
-            hasStoredKeychainToken = false
-            keychainFeedback = "已清除"
-            Task { await coordinator.refresh(provider: .geminiLocal) }
-        } catch {
-            keychainFeedback = "清除失败"
+    private func performKeychain(_ operation: KeychainOperation) {
+        guard !keychainBusy else { return }
+        keychainBusy = true
+        Task { @MainActor in
+            defer { keychainBusy = false }
+            do {
+                // Only the presence of a credential crosses back to the UI.
+                let stored = try await Task.detached(priority: .userInitiated) {
+                    let store = KeychainStore()
+                    switch operation {
+                    case .read: return try store.readToken() != nil
+                    case .save(let token):
+                        try store.saveToken(token)
+                        return true
+                    case .delete:
+                        try store.deleteToken()
+                        return false
+                    }
+                }.value
+                hasStoredKeychainToken = stored
+                if case .read = operation {
+                    keychainFeedback = stored ? "钥匙串已保存 Token" : "钥匙串未保存 Token"
+                } else {
+                    keychainTokenInput = ""
+                    keychainFeedback = stored ? "已保存到钥匙串" : "已从钥匙串清除"
+                    Task { await coordinator.refresh(provider: .geminiLocal) }
+                }
+            } catch {
+                if case .read = operation { hasStoredKeychainToken = nil }
+                keychainFeedback = "钥匙串\(operation.action)失败，\(error.localizedDescription)"
+            }
         }
     }
 }

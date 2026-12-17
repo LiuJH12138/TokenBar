@@ -3,41 +3,21 @@ import TokenBarCore
 
 struct QuotaRingView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let provider: ProviderKind
-    let snapshot: ProviderSnapshot?
+    let quota: QuotaPresentation
     let isSelected: Bool
     let isHovered: Bool
     let hasRecentReset: Bool
     var diameter: CGFloat = 34
-
-    private var remainingFraction: Double {
-        guard let snapshot, snapshot.status == .connected, let pct = snapshot.headlineRemainingPercent else {
-            return 0
-        }
-        return min(1, max(0, pct / 100.0))
-    }
-
-    private var ringColor: Color {
-        guard let snapshot else { return Color.primary.opacity(0.25) }
-        switch snapshot.status {
-        case .connected:
-            if let pct = snapshot.headlineRemainingPercent {
-                if pct < 15 { return Color(nsColor: .systemRed) }
-                if pct < 35 { return Color(nsColor: .systemOrange) }
-            }
-            return provider.adaptiveRingColor(for: colorScheme)
-        case .needsAuth, .degraded:
-            return Color(nsColor: .systemOrange)
-        case .error:
-            return Color(nsColor: .systemRed)
-        }
-    }
 
     private var strokeWidth: CGFloat {
         isSelected || isHovered ? 2.7 : 2.3
     }
 
     var body: some View {
+        let ringColor = quota.tint(for: provider, scheme: colorScheme)
+        let remainingFraction = quota.fillFraction
         ZStack {
             // Subtle selection halo
             if isSelected {
@@ -60,7 +40,7 @@ struct QuotaRingView: View {
                 .frame(width: diameter - 4.5, height: diameter - 4.5)
 
             // Circular track
-            if snapshot?.status == .needsAuth || snapshot?.status == .error {
+            if quota.status == .needsAuth || quota.status == .error {
                 Circle()
                     .stroke(
                         ringColor.opacity(0.45),
@@ -84,15 +64,15 @@ struct QuotaRingView: View {
                     .rotationEffect(.degrees(-90))
                     .frame(width: diameter, height: diameter)
                     .shadow(color: ringColor.opacity(isHovered || isSelected ? 0.42 : 0.22), radius: isHovered || isSelected ? 3.5 : 1.5)
-                    .animation(.spring(response: 0.42, dampingFraction: 0.84), value: remainingFraction)
+                    .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.84), value: remainingFraction)
             }
 
             // Brand mark
             ProviderBrandIcon(provider: provider, size: diameter * 0.48)
-                .opacity(snapshot?.status == .needsAuth ? 0.55 : 1.0)
+                .opacity(quota.status == .needsAuth ? 0.55 : 1.0)
         }
         .frame(width: diameter + 6, height: diameter + 6)
-        .scaleEffect(isHovered ? 1.06 : 1.0)
-        .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isHovered)
+        .scaleEffect(isHovered && !reduceMotion ? 1.06 : 1.0)
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.78), value: isHovered)
     }
 }

@@ -23,15 +23,16 @@ private enum InspectorMetricMode: String, CaseIterable {
 
 struct ProviderInspectorView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let coordinator: QuotaCoordinator
     let provider: ProviderKind
     let onRefresh: () -> Void
     let onOpenSettings: () -> Void
     let onOpenWebLogin: () -> Void
+    let onContentSizeChange: () -> Void
 
     @State private var metricMode: InspectorMetricMode = .burnRate
-    @State private var hoveredBucketIndex: Int?
-    @State private var hoveredWindowId: String?
+    @State private var history = InspectorHistory()
 
     private var snapshot: ProviderSnapshot? {
         coordinator.snapshots[provider]
@@ -39,51 +40,80 @@ struct ProviderInspectorView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            let now = context.date
-            let summary = coordinator.usageSummary(for: provider, now: now)
+            let now = max(context.date, snapshot?.fetchedAt ?? context.date)
+            let summary = history.summary(for: provider, coordinator: coordinator, now: now)
+            let middle = contentSection(now: now, summary: summary)
 
             VStack(alignment: .leading, spacing: 14) {
                 headerSection(now: now)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                if let snapshot {
-                    switch snapshot.status {
-                    case .connected:
-                        if snapshot.windows.isEmpty {
-                            Text(snapshot.statusMessage ?? "在限额范围内")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                                .padding(.vertical, 4)
-                        } else {
-                            windowsSection(snapshot: snapshot, now: now)
-                        }
-                    case .needsAuth, .degraded, .error:
-                        issueCallout(snapshot: snapshot)
-                    }
-                } else {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(provider.displayName)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 6)
-                }
-
-                usageChartSection(summary: summary)
-
-                if let models = snapshot?.modelStatuses, !models.isEmpty {
-                    modelChipsSection(models: models)
+                ViewThatFits(in: .vertical) {
+                    middle.fixedSize(horizontal: false, vertical: true)
+                    ScrollView(.vertical) { middle }
                 }
 
                 footerToolbar
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(16)
-            .frame(width: 396)
+            .frame(maxWidth: .infinity)
             .background {
                 AppleLiquidGlassBackground(cornerRadius: 18, isEmphasized: true)
             }
         }
         .padding(2)
+        .onChange(of: ContentLayout(snapshot: snapshot)) { _, _ in onContentSizeChange() }
+    }
+
+    // Only structural changes can alter the panel's fitting height.
+    private struct ContentLayout: Equatable {
+        let status: ProviderAuthStatus?
+        let message: String?
+        let windows: Int
+        let hasModels: Bool
+
+        init(snapshot: ProviderSnapshot?) {
+            status = snapshot?.status
+            windows = snapshot?.windows.count ?? 0
+            message = status == .connected && windows > 0 ? nil : snapshot?.statusMessage
+            hasModels = snapshot?.modelStatuses.isEmpty == false
+        }
+    }
+
+    private func contentSection(now: Date, summary: ProviderUsageSummary) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let snapshot {
+                switch snapshot.status {
+                case .connected:
+                    if snapshot.windows.isEmpty {
+                        Text(snapshot.statusMessage ?? "在限额范围内")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 4)
+                    } else {
+                        windowsSection(snapshot: snapshot, now: now)
+                    }
+                case .needsAuth, .degraded, .error:
+                    issueCallout(snapshot: snapshot)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(provider.displayName)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+            }
+
+            InspectorUsageChart(provider: provider, summary: summary)
+
+            if let models = snapshot?.modelStatuses, !models.isEmpty {
+                ModelChipRow(models: models.prefix(8))
+            }
+        }
     }
 
     // MARK: - Header
@@ -102,7 +132,7 @@ struct ProviderInspectorView: View {
                 HStack(spacing: 2) {
                     ForEach(InspectorMetricMode.allCases, id: \.self) { mode in
                         Button {
-                            withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.85)) {
                                 metricMode = mode
                             }
                         } label: {
@@ -116,6 +146,8 @@ struct ProviderInspectorView: View {
                                 )
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(mode.helpText)
+                        .accessibilityAddTraits(metricMode == mode ? .isSelected : [])
                         .help(mode.helpText)
                     }
                 }
@@ -124,7 +156,7 @@ struct ProviderInspectorView: View {
             }
 
             HStack(spacing: 8) {
-                Text(compactPlanText)
+                Text(snapshot?.compactPlanTitle ?? provider.shortSubtitle)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -140,19 +172,10 @@ struct ProviderInspectorView: View {
                 } else if let fetched = snapshot?.fetchedAt {
                     Text(TokenBarPalette.relativeSyncText(from: fetched, now: now))
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
+                        .glassForeground(.secondary)
                 }
             }
         }
-    }
-
-    private var compactPlanText: String {
-        if let plan = snapshot?.planTitle, !plan.isEmpty {
-            return plan
-                .replacingOccurrences(of: "ChatGPT ", with: "")
-                .replacingOccurrences(of: "反重力 · ", with: "")
-        }
-        return provider.shortSubtitle
     }
 
     // MARK: - Windows Grid
@@ -160,16 +183,18 @@ struct ProviderInspectorView: View {
     private func windowsSection(snapshot: ProviderSnapshot, now: Date) -> some View {
         VStack(spacing: 4) {
             ForEach(snapshot.windows) { window in
-                let metrics = coordinator.burnMetrics(for: provider, window: window, now: now)
+                let metrics = window.isDepleted || !window.hasValidUsage
+                    ? WindowBurnMetrics()
+                    : coordinator.burnMetrics(for: provider, window: window, now: now)
                 windowRow(window: window, metrics: metrics, now: now)
             }
         }
     }
 
     private func windowRow(window: QuotaWindow, metrics: WindowBurnMetrics, now: Date) -> some View {
-        let barTint = adaptiveWindowColor(for: window)
-        let remainingInt = Int(window.remainingPercent.rounded())
-        let isHovered = hoveredWindowId == window.id
+        let quota = QuotaPresentation(window)
+        let barTint = quota.tint(for: provider, scheme: colorScheme)
+        let tooltip = rowTooltip(window: window, metrics: metrics, now: now)
 
         return HStack(spacing: 8) {
             Circle()
@@ -184,78 +209,45 @@ struct ProviderInspectorView: View {
 
             Spacer(minLength: 4)
 
-            compactPaceBar(window: window, tint: barTint, now: now)
+            QuotaProgressBar(window: window, provider: provider, now: now, compact: true)
                 .frame(width: 60, height: 10)
 
             Group {
                 if metricMode == .burnRate, let rateText = metrics.formattedBurnRate {
                     Text(rateText)
-                        .foregroundStyle(rateColor(metrics: metrics, window: window, now: now))
+                        .glassForeground(rateColor(metrics: metrics, window: window, now: now))
                 } else {
-                    Text("\(remainingInt)%")
-                        .foregroundStyle(barTint)
+                    Text(quota.percentText)
+                        .glassForeground(barTint)
                 }
             }
             .font(.system(size: 12, weight: .semibold, design: .monospaced))
             .monospacedDigit()
-            .frame(width: 52, alignment: .trailing)
+            .lineLimit(1)
+            .minimumScaleFactor(0.84)
+            .frame(width: 55, alignment: .trailing)
 
             Text(rightColumnText(window: window, metrics: metrics, now: now))
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(rightColumnColor(window: window, metrics: metrics, now: now))
+                .glassForeground(rightColumnColor(window: window, metrics: metrics, now: now))
                 .lineLimit(1)
                 .frame(width: 68, alignment: .trailing)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(isHovered ? 0.055 : 0))
-        )
+        .modifier(InspectorRowHighlight())
         .padding(.horizontal, -6)
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.14)) {
-                hoveredWindowId = hovering ? window.id : (hoveredWindowId == window.id ? nil : hoveredWindowId)
-            }
-        }
-        .help(rowTooltip(window: window, metrics: metrics, now: now))
-    }
-
-    private func compactPaceBar(window: QuotaWindow, tint: Color, now: Date) -> some View {
-        let fillFraction = window.isLimitReached ? 0 : max(0, min(1, window.remainingPercent / 100.0))
-        let timeFraction = window.timeRemainingFraction(now: now)
-
-        return GeometryReader { geo in
-            let w = geo.size.width
-            ZStack(alignment: .leading) {
-                Capsule(style: .continuous)
-                    .fill(Color.primary.opacity(0.10))
-                    .frame(height: 3.5)
-
-                if fillFraction > 0 {
-                    Capsule(style: .continuous)
-                        .fill(tint)
-                        .frame(width: max(3.5, w * fillFraction), height: 3.5)
-                        .animation(.spring(response: 0.40, dampingFraction: 0.85), value: fillFraction)
-                }
-
-                if let timeFraction {
-                    let x = max(1, min(w - 1, w * timeFraction))
-                    Capsule(style: .continuous)
-                        .fill(Color.primary.opacity(0.75))
-                        .frame(width: 1.5, height: 7.5)
-                        .offset(x: x - 0.75)
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .center)
-        }
+        .help(tooltip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel(window.label)
+        .accessibilityValue(tooltip)
     }
 
     private func rightColumnText(window: QuotaWindow, metrics: WindowBurnMetrics, now: Date) -> String {
-        if window.isLimitReached {
-            return window.formattedCompactResetClock() ?? "已用尽"
-        }
+        if window.isDepleted { return "已用尽" }
+        guard let remaining = window.effectiveRemainingPercent else { return "—" }
         if metricMode == .burnRate, let resetAt = window.resetAt {
             if let hours = metrics.estimatedHoursUntilExhausted,
                hours * 3600 < resetAt.timeIntervalSince(now),
@@ -268,10 +260,10 @@ struct ProviderInspectorView: View {
                 return "→ \(Int(projected.rounded()))%"
             }
         }
-        if let clock = window.formattedCompactResetClock() {
+        if let clock = window.formattedCompactResetClock(now: now) {
             return clock
         }
-        return window.remainingPercent >= 99.5 ? "满额" : "—"
+        return remaining >= 99.5 ? "满额" : "—"
     }
 
     private func rightColumnColor(window: QuotaWindow, metrics: WindowBurnMetrics, now: Date) -> Color {
@@ -285,7 +277,7 @@ struct ProviderInspectorView: View {
     }
 
     private func rateColor(metrics: WindowBurnMetrics, window: QuotaWindow, now: Date) -> Color {
-        if window.isLimitReached || window.remainingPercent < 15 {
+        if let remaining = window.effectiveRemainingPercent, remaining < 15 {
             return Color(nsColor: .systemRed)
         }
         if let hours = metrics.estimatedHoursUntilExhausted,
@@ -297,130 +289,17 @@ struct ProviderInspectorView: View {
     }
 
     private func rowTooltip(window: QuotaWindow, metrics: WindowBurnMetrics, now: Date) -> String {
-        var lines = ["\(window.label) · 剩余 \(Int(window.remainingPercent.rounded()))%"]
+        var lines = [QuotaPresentation(window).summary]
         if let rate = metrics.formattedBurnRate {
             lines.append("速率：\(rate)\(metrics.isWindowAverage ? "（周期均值）" : "")")
         }
-        if let proj = metrics.formattedProjection(window: window, now: now) {
+        if !window.isDepleted, let proj = metrics.formattedProjection(window: window, now: now) {
             lines.append("预估：\(proj)")
         }
-        if let clock = window.formattedResetClock() {
+        if let clock = window.formattedResetClock(now: now) {
             lines.append("重置：\(clock)（\(window.formattedCompactCountdown(now: now))）")
         }
         return lines.joined(separator: "\n")
-    }
-
-    // MARK: - 24h Segmented Equalizer Chart
-
-    private func usageChartSection(summary: ProviderUsageSummary) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("24h")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                if let idx = hoveredBucketIndex, summary.buckets.indices.contains(idx) {
-                    let bucket = summary.buckets[idx]
-                    Text("\(hourString(bucket.hourStart))  -\(formattedBurn(bucket.burnPercent))")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(provider.adaptiveRingColor(for: colorScheme))
-                } else {
-                    Text(summary.totalBurn24h > 0.05 ? "-\(formattedBurn(summary.totalBurn24h))" : "0%")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            HStack(alignment: .bottom, spacing: 4) {
-                let scaleMax = max(summary.peakHourlyBurn, 8.0)
-                ForEach(summary.buckets) { bucket in
-                    let isHovered = hoveredBucketIndex == bucket.id
-                    let activeSegments: Int = {
-                        guard bucket.burnPercent > 0.05 else { return 0 }
-                        return max(1, min(8, Int((bucket.burnPercent / scaleMax * 8.0).rounded(.up))))
-                    }()
-
-                    VStack(spacing: 2) {
-                        Spacer(minLength: 0)
-                        if activeSegments == 0 {
-                            RoundedRectangle(cornerRadius: 1, style: .continuous)
-                                .fill(Color.primary.opacity(isHovered ? 0.30 : (bucket.sampleCount > 0 ? 0.16 : 0.08)))
-                                .frame(height: 2.5)
-                        } else {
-                            ForEach((0..<activeSegments).reversed(), id: \.self) { seg in
-                                RoundedRectangle(cornerRadius: 1.2, style: .continuous)
-                                    .fill(segmentColor(level: seg, total: activeSegments, isRecent: bucket.id >= 20, isHovered: isHovered))
-                                    .frame(height: 3)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: 40)
-                    .scaleEffect(y: isHovered ? 1.06 : 1.0, anchor: .bottom)
-                    .animation(.spring(response: 0.22, dampingFraction: 0.80), value: isHovered)
-                    .contentShape(Rectangle())
-                    .onHover { hovering in
-                        hoveredBucketIndex = hovering ? bucket.id : (hoveredBucketIndex == bucket.id ? nil : hoveredBucketIndex)
-                    }
-                }
-            }
-            .frame(height: 42)
-        }
-        .padding(.top, 2)
-    }
-
-    private func segmentColor(level: Int, total: Int, isRecent: Bool, isHovered: Bool) -> Color {
-        if isHovered {
-            return provider.adaptiveRingColor(for: colorScheme)
-        }
-        let ratio = total > 1 ? Double(level) / Double(total - 1) : 1.0
-        if isRecent {
-            return Color(
-                red: 0.14 + 0.14 * ratio,
-                green: 0.66 + 0.22 * ratio,
-                blue: 0.86 - 0.18 * ratio
-            )
-        }
-        return Color(
-            red: 0.56 - 0.24 * ratio,
-            green: 0.38 + 0.32 * ratio,
-            blue: 0.94
-        )
-    }
-
-    private func hourString(_ date: Date) -> String {
-        date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-    }
-
-    private func formattedBurn(_ value: Double) -> String {
-        if value < 0.05 { return "0%" }
-        if value >= 10 { return "\(Int(value.rounded()))%" }
-        return String(format: "%.1f%%", value)
-    }
-
-    // MARK: - Models & Error States
-
-    private func modelChipsSection(models: [ModelAvailability]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
-                ForEach(models.prefix(8)) { item in
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(item.available ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))
-                            .frame(width: 4, height: 4)
-                        Text(item.modelName)
-                            .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 2.5)
-                    .background(Color.primary.opacity(0.055), in: Capsule())
-                }
-            }
-        }
     }
 
     private func issueCallout(snapshot: ProviderSnapshot) -> some View {
@@ -463,6 +342,7 @@ struct ProviderInspectorView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("偏好设置")
             .help("偏好设置")
 
             Button { onRefresh() } label: {
@@ -473,6 +353,7 @@ struct ProviderInspectorView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("刷新")
             .help("刷新")
 
             Spacer()
@@ -486,6 +367,7 @@ struct ProviderInspectorView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("打开 Gemini 用量页")
                 .help("打开 Gemini 用量页")
             } else if let url = provider.usagePortalURL {
                 Button { NSWorkspace.shared.open(url) } label: {
@@ -496,21 +378,151 @@ struct ProviderInspectorView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("打开官网")
                 .help("打开官网")
             }
         }
     }
+}
 
-    private func adaptiveWindowColor(for window: QuotaWindow) -> Color {
-        if window.isLimitReached || window.remainingPercent < 15 {
-            return Color(nsColor: .systemRed)
+private struct InspectorRowHighlight: ViewModifier {
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(Color.primary.opacity(hovered ? 0.055 : 0), in: RoundedRectangle(cornerRadius: 8))
+            .onHover { hovered = $0 }
+    }
+}
+
+/// The current hour and rolling cutoff advance even without a new snapshot.
+@MainActor
+private final class InspectorHistory {
+    private var cached: (provider: ProviderKind, version: Int, tick: TimeInterval, summary: ProviderUsageSummary)?
+
+    func summary(for provider: ProviderKind, coordinator: QuotaCoordinator, now: Date) -> ProviderUsageSummary {
+        let version = coordinator.historyVersion
+        let tick = floor(now.timeIntervalSinceReferenceDate / 30)
+        if let cached, cached.provider == provider, cached.version == version, cached.tick == tick {
+            return cached.summary
         }
-        if window.remainingPercent < 35 {
-            return Color(nsColor: .systemOrange)
+        let summary = coordinator.usageSummary(for: provider, now: now)
+        cached = (provider, version, tick, summary)
+        return summary
+    }
+}
+
+private struct InspectorUsageChart: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let provider: ProviderKind
+    let summary: ProviderUsageSummary
+    @State private var hoveredBucketIndex: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("24h")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                if let idx = hoveredBucketIndex, summary.buckets.indices.contains(idx) {
+                    let bucket = summary.buckets[idx]
+                    Text("\(hourString(bucket.hourStart))  \(burnText(for: bucket))")
+                        .glassForeground(provider.adaptiveRingColor(for: colorScheme))
+                } else {
+                    Text(totalText)
+                        .glassForeground(.secondary)
+                }
+            }
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .monospacedDigit()
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel("过去 24 小时消耗")
+            .accessibilityValue(totalText)
+
+            HStack(alignment: .bottom, spacing: 4) {
+                let scaleMax = max(summary.peakHourlyBurn, 8.0)
+                ForEach(summary.buckets) { bucket in
+                    let isHovered = hoveredBucketIndex == bucket.id
+                    let activeSegments: Int = {
+                        guard bucket.burnPercent > 0 else { return 0 }
+                        return max(1, min(8, Int((bucket.burnPercent / scaleMax * 8.0).rounded(.up))))
+                    }()
+
+                    VStack(spacing: 2) {
+                        Spacer(minLength: 0)
+                        if activeSegments == 0 {
+                            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                                .fill(Color.primary.opacity(isHovered ? 0.30 : (bucket.sampleCount > 0 ? 0.16 : 0.08)))
+                                .frame(height: 2.5)
+                        } else {
+                            ForEach((0..<activeSegments).reversed(), id: \.self) { seg in
+                                RoundedRectangle(cornerRadius: 1.2, style: .continuous)
+                                    .fill(segmentColor(level: seg, total: activeSegments, isRecent: bucket.id >= 20, isHovered: isHovered))
+                                    .frame(height: 3)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: 40)
+                    .scaleEffect(y: isHovered && !reduceMotion ? 1.06 : 1.0, anchor: .bottom)
+                    .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.80), value: isHovered)
+                    .contentShape(Rectangle())
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isStaticText)
+                    .accessibilityLabel(bucket.hourStart.formatted(.dateTime.month().day().hour().minute()))
+                    .accessibilityValue(burnText(for: bucket))
+                    .onHover { hovering in
+                        hoveredBucketIndex = hovering ? bucket.id : (hoveredBucketIndex == bucket.id ? nil : hoveredBucketIndex)
+                    }
+                }
+            }
+            .frame(height: 42)
         }
-        if provider == .antigravity && window.id.lowercased().hasPrefix("3p") {
-            return Color(nsColor: .systemTeal)
+        .padding(.top, 2)
+    }
+
+    private var totalText: String {
+        guard summary.recentSampleCount > 0 else { return "暂无历史样本" }
+        return formattedBurn(summary.totalBurn24h)
+    }
+
+    private func burnText(for bucket: HourlyBurnBucket) -> String {
+        // An interval can contribute consumption to an hour between two samples.
+        guard bucket.sampleCount > 0 || bucket.burnPercent > 0 else { return "暂无样本" }
+        return formattedBurn(bucket.burnPercent)
+    }
+
+    private func segmentColor(level: Int, total: Int, isRecent: Bool, isHovered: Bool) -> Color {
+        if isHovered {
+            return provider.adaptiveRingColor(for: colorScheme)
         }
-        return provider.adaptiveRingColor(for: colorScheme)
+        let ratio = total > 1 ? Double(level) / Double(total - 1) : 1.0
+        if isRecent {
+            return Color(
+                red: 0.14 + 0.14 * ratio,
+                green: 0.66 + 0.22 * ratio,
+                blue: 0.86 - 0.18 * ratio
+            )
+        }
+        return Color(
+            red: 0.56 - 0.24 * ratio,
+            green: 0.38 + 0.32 * ratio,
+            blue: 0.94
+        )
+    }
+
+    private func hourString(_ date: Date) -> String {
+        date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+    }
+
+    private func formattedBurn(_ value: Double) -> String {
+        if value <= 0 { return "0%" }
+        if value < 0.05 { return "<0.1%" }
+        if value >= 10 { return "−\(Int(value.rounded()))%" }
+        return String(format: "−%.1f%%", value)
     }
 }
