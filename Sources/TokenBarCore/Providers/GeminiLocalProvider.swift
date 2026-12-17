@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public actor GeminiLocalProvider: QuotaProvider {
@@ -6,7 +7,9 @@ public actor GeminiLocalProvider: QuotaProvider {
     private let antigravityURL: URL
     private let keychain: KeychainStore?
     private let http: QuotaHTTP
-    private var cachedProject: (token: String, project: String)?
+    private let hasCustomPath: Bool
+    private var cachedProject: (key: SHA256.Digest, project: String)?
+    private var refreshID: UInt64 = 0
 
     public static let standardCredentialURLs = [".gemini/oauth_creds.json", ".config/gemini/oauth_creds.json"].map {
         URL.homeDirectory.appending(path: $0)
@@ -15,13 +18,14 @@ public actor GeminiLocalProvider: QuotaProvider {
     public init(credentialURLs: [URL] = GeminiLocalProvider.standardCredentialURLs,
                 customPath: String = "", antigravityURL: URL = URL.homeDirectory.appending(path: ".gemini/antigravity"),
                 keychain: KeychainStore? = KeychainStore()) {
-        let override = nonempty(customPath).map { URL(filePath: ($0 as NSString).expandingTildeInPath) }
-        self.init(credentialURLs: override.map { [$0] } ?? credentialURLs, antigravityURL: antigravityURL,
+        self.init(credentialURLs: credentialURLs, customPath: customPath, antigravityURL: antigravityURL,
                   keychain: keychain, http: .live)
     }
 
-    init(credentialURLs: [URL], antigravityURL: URL, keychain: KeychainStore?, http: QuotaHTTP) {
-        self.credentialURLs = credentialURLs
+    init(credentialURLs: [URL], customPath: String = "", antigravityURL: URL, keychain: KeychainStore?, http: QuotaHTTP) {
+        let override = nonempty(customPath).map { URL(filePath: ($0 as NSString).expandingTildeInPath) }
+        self.hasCustomPath = override != nil
+        self.credentialURLs = override.map { [$0] } ?? credentialURLs
         self.antigravityURL = antigravityURL
         self.keychain = keychain
         self.http = http
@@ -29,10 +33,20 @@ public actor GeminiLocalProvider: QuotaProvider {
 
     public func fetchSnapshot() async -> ProviderSnapshot {
         var source = "~/.gemini 本地凭证"
+        guard !Task.isCancelled else { return state(.error, QuotaHTTPError.cancelled.message, source) }
+        refreshID &+= 1
+        let id = refreshID
         var token: String?
-        for url in credentialURLs where FileManager.default.fileExists(atPath: url.path) {
+        defer { if token == nil { cachedProject = nil } }
+        for url in credentialURLs {
+            let data: Data
+            do { data = try readCredential(at: url) }
+            catch {
+                if error == .missing && !hasCustomPath { continue }
+                return state(.error, error.message, hasCustomPath ? "自定义凭证文件" : source)
+            }
             source = url.path.replacingOccurrences(of: URL.homeDirectory.path + "/", with: "~/")
-            guard let data = try? Data(contentsOf: url), let json = try? jsonObject(data),
+            guard let json = try? jsonObject(data),
                   let access = nonempty(json["access_token"]) else {
                 return state(.needsAuth, "凭证文件无法读取，请在设置中重新选择，或运行 gemini 登录。", source)
             }
@@ -50,7 +64,8 @@ public actor GeminiLocalProvider: QuotaProvider {
                 token = nonempty(try keychain?.readToken())
                 if token != nil { source = "macOS 钥匙串" }
             } catch {
-                return state(.error, "无法读取钥匙串，请解锁后刷新。", "macOS 钥匙串")
+                let message = (error as? KeychainError)?.message ?? "无法读取钥匙串凭证。"
+                return state(.error, message, "macOS 钥匙串")
             }
         }
         guard let token else {
@@ -60,26 +75,46 @@ public actor GeminiLocalProvider: QuotaProvider {
             return state(.needsAuth, prefix + "请运行 gemini 登录，或在设置中导入 OAuth 凭证。Gemini 网页版可以直接使用 Google 登录同步。", source)
         }
 
-        do {
-            var project = cachedProject?.token == token ? cachedProject?.project : nil
-            if project == nil {
-                // Some accounts support quota retrieval without project discovery.
-                if let info = try? await post("loadCodeAssist", token: token, body: [:]) {
-                    let projectInfo = info["cloudaicompanionProject"]
-                    project = nonempty(projectInfo) ?? nonempty((projectInfo as? JSONObject)?["id"])
-                    if let project { cachedProject = (token, project) }
+        let key = SHA256.hash(data: Data(token.utf8))
+        if cachedProject?.key != key { cachedProject = nil }
+        var project = cachedProject?.project
+        var rediscovered = false
+        do throws(QuotaHTTPError) {
+            while true {
+                if project == nil {
+                    do {
+                        let info = try await post("loadCodeAssist", token: token, body: [:])
+                        let value = info["cloudaicompanionProject"]
+                        project = nonempty(value) ?? nonempty((value as? JSONObject)?["id"])
+                    } catch .server {
+                        // A subset of accounts can query quota without project discovery.
+                    }
+                }
+                guard id == refreshID else { throw QuotaHTTPError.cancelled }
+                do throws(QuotaHTTPError) {
+                    let quota = try await post("retrieveUserQuota", token: token, body: project.map { ["project": $0] } ?? [:])
+                    guard id == refreshID else { throw QuotaHTTPError.cancelled }
+                    if let project { cachedProject = (key, project) }
+                    return parse(quota, source: source)
+                } catch {
+                    guard id == refreshID, project != nil, case .status(let code) = error,
+                          [400, 404, 410, 422].contains(code) else { throw error }
+                    cachedProject = nil
+                    guard !rediscovered else { throw error }
+                    rediscovered = true
+                    project = nil
                 }
             }
-            let quota = try await post("retrieveUserQuota", token: token, body: project.map { ["project": $0] } ?? [:])
-            return parse(quota, source: source)
-        } catch let error as URLError where error.code == .userAuthenticationRequired {
-            return state(.needsAuth, "Google 登录状态失效或没有配额访问权限，请运行 gemini 登录后刷新。", source)
         } catch {
-            return state(.error, "暂时无法连接 Google 配额服务，请稍后刷新。", source)
+            if id == refreshID, error == .unauthorized || error == .forbidden { cachedProject = nil }
+            if error == .unauthorized {
+                return state(.needsAuth, "Google 登录状态失效，请运行 gemini 登录后刷新。", source)
+            }
+            return state(.error, error.message, source)
         }
     }
 
-    private func post(_ method: String, token: String, body: [String: String]) async throws -> JSONObject {
+    private func post(_ method: String, token: String, body: [String: String]) async throws(QuotaHTTPError) -> JSONObject {
         try await http.request(URL(string: "https://cloudcode-pa.googleapis.com/v1internal:\(method)")!, token: token, body: body)
     }
 
@@ -91,9 +126,9 @@ public actor GeminiLocalProvider: QuotaProvider {
         var tiers: [String: QuotaWindow] = [:]
         var models: [ModelAvailability] = []
         var counts: [String: Int] = [:]
-        for bucket in json["buckets"] as? [JSONObject] ?? [] {
-            guard let model = nonempty(bucket["modelId"]), let fraction = number(bucket["remainingFraction"]) else { continue }
-            let remaining = min(1, max(0, fraction))
+        for case let bucket as JSONObject in json["buckets"] as? [Any] ?? [] {
+            guard let model = nonempty(bucket["modelId"]), let remaining = number(bucket["remainingFraction"]),
+                  (0...1).contains(remaining) else { continue }
             let modelID = model.lowercased()
             let tier: String
             let label: String
