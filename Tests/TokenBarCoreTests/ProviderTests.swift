@@ -307,14 +307,20 @@ func antigravityForcesExitWhenTermIgnored(cancel: Bool) async throws {
         let marker = directory.appending(path: "pid")
         let start = ContinuousClock.now
         let task = Task {
-            try await runShell(#"trap '' TERM; echo "$$" > "$1"; exec /bin/sleep 5"#,
+            try await runShell(#"trap '' TERM; printf '%s\n' "$$" > "$1.tmp" && mv "$1.tmp" "$1"; exec /bin/sleep 5"#,
                                marker: marker, timeout: cancel ? 10 : 0.5)
         }
         defer { task.cancel() }
-        while !FileManager.default.fileExists(atPath: marker.path) && ContinuousClock.now < start + .seconds(2) {
+        var parsedPID: pid_t?
+        while parsedPID == nil && ContinuousClock.now < start + .seconds(2) {
+            if let text = try? String(contentsOf: marker, encoding: .utf8),
+               let value = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                parsedPID = value
+                break
+            }
             try await Task.sleep(for: .milliseconds(10))
         }
-        let pid = try #require(pid_t(String(contentsOf: marker, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        let pid = try #require(parsedPID)
         if cancel {
             task.cancel()
             await #expect(throws: CancellationError.self) { try await task.value }
@@ -789,4 +795,53 @@ func keychainStatusIsReportedToGemini(example: (OSStatus, KeychainError)) async 
         catch { return error }
     }
     #expect(await task.value == .cancelled)
+}
+
+@Test func providerAccountIdentifiersIsolateResetAndHistory() async throws {
+    let (snapA, snapB): (ProviderSnapshot, ProviderSnapshot) = try await withTemporaryDirectory { dir in
+        // ChatGPT uses tokens.account_id even when the API response omits email.
+        let chatAuth = dir.appending(path: "auth.json")
+        try Data(#"{"tokens":{"access_token":"tok","account_id":"acct-123"}}"#.utf8).write(to: chatAuth)
+        let chatHTTP = QuotaHTTP { _ in
+            (Data(#"{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":25,"limit_window_seconds":18000}}}"#.utf8), 200)
+        }
+        let chatSnapshot = await ChatGPTProvider(authURL: chatAuth, http: chatHTTP).fetchSnapshot()
+        #expect(chatSnapshot.accountLabel == nil)
+        #expect(chatSnapshot.accountID != nil)
+
+        // Switching GeminiLocal between two accounts isolates both ResetDetector and QuotaHistoryStore.
+        let credsA = dir.appending(path: "a.json")
+        let credsB = dir.appending(path: "b.json")
+        try Data(#"{"access_token":"token-a"}"#.utf8).write(to: credsA)
+        try Data(#"{"access_token":"token-b"}"#.utf8).write(to: credsB)
+        let httpA = QuotaHTTP { req in
+            if req.url?.absoluteString.contains("loadCodeAssist") == true {
+                return (Data(#"{"cloudaicompanionProject":"proj-a"}"#.utf8), 200)
+            }
+            return (Data(#"{"buckets":[{"modelId":"gemini-2.5-pro","remainingFraction":0.1}]}"#.utf8), 200)
+        }
+        let httpB = QuotaHTTP { req in
+            if req.url?.absoluteString.contains("loadCodeAssist") == true {
+                return (Data(#"{"cloudaicompanionProject":"proj-b"}"#.utf8), 200)
+            }
+            return (Data(#"{"buckets":[{"modelId":"gemini-2.5-pro","remainingFraction":1.0}]}"#.utf8), 200)
+        }
+        let a = await GeminiLocalProvider(credentialURLs: [credsA], antigravityURL: dir.appending(path: "none"),
+                                          keychain: nil, http: httpA).fetchSnapshot()
+        let b = await GeminiLocalProvider(credentialURLs: [credsB], antigravityURL: dir.appending(path: "none"),
+                                          keychain: nil, http: httpB).fetchSnapshot()
+        return (a, b)
+    }
+    #expect(snapA.accountID != nil && snapB.accountID != nil && snapA.accountID != snapB.accountID)
+    await MainActor.run {
+        let memory = InMemoryKeyValueStore()
+        let detector = ResetDetector(defaults: memory, now: snapB.fetchedAt)
+        #expect(detector.detect(in: snapA, now: snapB.fetchedAt).isEmpty)
+        #expect(detector.detect(in: snapB, now: snapB.fetchedAt).isEmpty)
+
+        let history = QuotaHistoryStore(defaults: memory, now: snapB.fetchedAt)
+        history.record(snapshot: snapA, now: snapB.fetchedAt)
+        history.record(snapshot: snapB, now: snapB.fetchedAt)
+        #expect(history.usageSummary(for: .geminiLocal, accountID: snapB.accountID, now: snapB.fetchedAt).totalBurn24h == 0)
+    }
 }

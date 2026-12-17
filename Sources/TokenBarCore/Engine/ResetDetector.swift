@@ -27,8 +27,10 @@ import Foundation
     private let defaults: any KeyValueStore
     private let writer = CoalescedWrite()
     private let key = "TokenBar.resetReadings.v2"
+    private let legacyKey = "TokenBar.resetReadings.v1"
     private let cooldown: TimeInterval = 3600
     private var readings: [QuotaSeriesKey: Reading] = [:]
+    private var removeLegacyOnWrite = false
 
     public init(defaults: any KeyValueStore = UserDefaults.standard, now: Date = .now) {
         self.defaults = defaults
@@ -38,8 +40,11 @@ import Foundation
             for reading in records.compactMap(\.value) where reading.isCurrent(at: now) {
                 readings[reading.key] = reading
             }
+            if defaults.object(forKey: legacyKey) != nil {
+                defaults.removeObject(forKey: legacyKey)
+            }
             if readings.count != records.count { scheduleWrite() }
-        } else if let data = defaults.data(forKey: "TokenBar.resetReadings.v1"),
+        } else if let data = defaults.data(forKey: legacyKey),
                   let records = try? decoder.decode([String: StoredRecord<LegacyReading>].self, from: data) {
             for (id, record) in records {
                 guard let old = record.value, let dot = id.firstIndex(of: "."),
@@ -50,6 +55,7 @@ import Foundation
                                       lastNotifiedReset: old.lastNotifiedReset)
                 if reading.isCurrent(at: now) { readings[key] = reading }
             }
+            removeLegacyOnWrite = true
             scheduleWrite()
         }
     }
@@ -120,12 +126,22 @@ import Foundation
         scheduleWrite()
     }
 
+    public func clearAnonymous(for provider: ProviderKind) {
+        let before = readings.count
+        readings = readings.filter { !($0.key.provider == provider && $0.key.accountID == nil) }
+        if readings.count != before { scheduleWrite() }
+    }
+
     public func flush() { writer.flush() }
 
     private func scheduleWrite() {
         writer.schedule { [self] in
             if let data = try? JSONEncoder().encode(Array(readings.values)) {
                 defaults.set(data, forKey: key)
+                if removeLegacyOnWrite {
+                    defaults.removeObject(forKey: legacyKey)
+                    removeLegacyOnWrite = false
+                }
             }
         }
     }

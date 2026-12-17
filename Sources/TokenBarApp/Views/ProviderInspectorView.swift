@@ -95,7 +95,17 @@ struct ProviderInspectorView: View {
                     } else {
                         windowsSection(snapshot: snapshot, now: now)
                     }
-                case .needsAuth, .degraded, .error:
+                case .degraded:
+                    issueCallout(snapshot: snapshot)
+                    if !snapshot.windows.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("缓存快照 · \(snapshot.fetchedAt.formatted(date: .omitted, time: .shortened))")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            windowsSection(snapshot: snapshot, now: now)
+                        }
+                    }
+                case .needsAuth, .error:
                     issueCallout(snapshot: snapshot)
                 }
             } else {

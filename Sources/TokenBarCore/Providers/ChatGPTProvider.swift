@@ -26,17 +26,18 @@ public struct ChatGPTProvider: QuotaProvider {
         }
         guard let auth = try? jsonObject(data), let tokens = auth["tokens"] as? JSONObject,
               let token = nonempty(tokens["access_token"]) else { return login }
+        let authAccount = nonempty(tokens["account_id"])
         do {
             let json = try await http.request(URL(string: "https://chatgpt.com/backend-api/wham/usage")!,
-                                              token: token, account: nonempty(tokens["account_id"]))
-            return snapshot(json, now: .now)
+                                              token: token, account: authAccount)
+            return snapshot(json, authAccountID: authAccount, now: .now)
         } catch {
             if error == .unauthorized { return login }
             return ProviderSnapshot(provider: kind, status: .error, statusMessage: error.message, sourceDescription: source)
         }
     }
 
-    private func snapshot(_ json: JSONObject, now: Date) -> ProviderSnapshot {
+    private func snapshot(_ json: JSONObject, authAccountID: String?, now: Date) -> ProviderSnapshot {
         var windows: [QuotaWindow] = []
         func date(_ seconds: Double?) -> Date? {
             guard let seconds, (0...Date.distantFuture.timeIntervalSince1970).contains(seconds) else { return nil }
@@ -91,7 +92,9 @@ public struct ChatGPTProvider: QuotaProvider {
         let balance = (json["credits"] as? JSONObject)?["balance"]
         let creditBalance = nonempty(balance) ?? number(balance).map { NSNumber(value: $0).stringValue }
         let plan = nonempty(json["plan_type"]).map { "ChatGPT " + $0.replacingOccurrences(of: "_", with: " ").capitalized }
-        return ProviderSnapshot(provider: kind, accountLabel: nonempty(json["email"]), planTitle: plan,
+        let email = nonempty(json["email"])
+        let accountIdentifier = authAccountID ?? nonempty(json["account_id"]) ?? email
+        return ProviderSnapshot(provider: kind, accountLabel: email, accountIdentifier: accountIdentifier, planTitle: plan,
                                 status: windows.isEmpty ? .degraded : .connected,
                                 statusMessage: windows.isEmpty ? "已连接，服务暂未返回可读的配额窗口。" : nil,
                                 sourceDescription: source, windows: windows, modelStatuses: models, fetchedAt: now,

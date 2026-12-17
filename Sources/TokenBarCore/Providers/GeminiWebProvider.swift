@@ -403,8 +403,10 @@ struct GeminiWebPage: Decodable, Sendable {
     static let extraction = #"""
     (() => {
       const clip = text => (text || '').slice(0, 512);
+      const bodyText = (document.body?.innerText || '').slice(0, 100000);
       const quota = /\b(?:usage|quota|limits?|used|remaining|available|consumed|left|daily|weekly|five[- ]hour)\b|(?:^|[^0-9.,])(?:5|24)[ -]{0,8}(?:h\b|hours?\b|小[时時])|(?:^|[^0-9.,])7[ -]{0,8}(?:d\b|days?\b|天)|已用|已使用|已消耗|用量|每[日周週]|配[额額]|[额額]度|限[额額]|剩[余餘]|可用/i;
       const loading = /\b(?:loading|downloading|uploading)\b|加载中|載入中/i;
+      const pageHasQuota = quota.test(bodyText) && !loading.test(bodyText);
       const progressBars = [];
       const bars = document.querySelectorAll('[role="progressbar"], progress');
       for (let i = 0; i < Math.min(bars.length, 256) && progressBars.length < 64; i++) {
@@ -416,17 +418,19 @@ struct GeminiWebPage: Decodable, Sendable {
         const ariaLabel = clip([clip(bar.getAttribute('aria-label')), clip(bar.getAttribute('aria-valuetext'))].join(' ').trim());
         const reference = clip(clip(bar.getAttribute('aria-labelledby')).split(/\s{1,64}/, 8)
           .filter(Boolean).map(id => clip(document.getElementById(id)?.textContent)).join(' ').trim());
-        const parent = clip(bar.parentElement?.innerText);
+        const parent = clip(bar.parentElement?.innerText).trim();
         if (loading.test(ariaLabel || reference || parent)) continue;
-        const nearby = [ariaLabel, reference, parent].join(' ');
-        if (bar.tagName === 'PROGRESS' && !quota.test(nearby)) continue;
+        const nearby = [ariaLabel, reference, parent].join(' ').trim();
+        const anonymousAllowed = !nearby && pageHasQuota;
+        if (bar.tagName === 'PROGRESS' && !quota.test(nearby) && !anonymousAllowed) continue;
         const container = bar.closest('[role="region"], section, article, li') || bar.parentElement?.parentElement;
-        const label = reference || (quota.test(parent) ? parent : clip(container?.innerText) || parent);
-        if (!quota.test(ariaLabel) && !quota.test(label)) continue;
+        const containerText = clip(container?.innerText).trim();
+        const label = reference || (quota.test(parent) ? parent : (anonymousAllowed ? '' : containerText || parent));
+        if (!quota.test(ariaLabel) && !quota.test(label) && !(anonymousAllowed && !ariaLabel && !label)) continue;
         progressBars.push({label, valueNow: +value, valueMax: +max, ariaLabel});
       }
       return JSON.stringify({url: location.origin + location.pathname, title: clip(document.title),
-        bodyText: (document.body?.innerText || '').slice(0, 100000), progressBars});
+        bodyText, progressBars});
     })()
     """#
 }

@@ -374,7 +374,8 @@ public enum AntigravityUsageParser {
                 windows.append(QuotaWindow(id: id,
                                            label: "\(shortGroup) · \(label)", usedPercent: 100 * (1 - remaining),
                                            windowDurationSeconds: duration, resetAt: reset,
-                                           resetTextFallback: reset == nil ? fallback : nil, isLimitReached: reached))
+                                           resetTextFallback: reset == nil ? fallback : nil, isLimitReached: reached,
+                                           poolID: groupID))
             }
 
             if windows.count > firstWindow, let description = nonempty(group["description"]) {
@@ -388,7 +389,10 @@ public enum AntigravityUsageParser {
         let labels = [("5h", "5h"), ("daily", "24h"), ("weekly", "周")].compactMap { periods.contains($0.0) ? $0.1 : nil }
         let suffix = labels.last == "周" ? "配额" : " 配额"
         let plan = labels.isEmpty ? "反重力" : "反重力 · " + labels.joined(separator: " / ") + suffix
-        return ProviderSnapshot(provider: .antigravity, planTitle: plan, status: windows.isEmpty ? .degraded : .connected,
+        let email = nonempty(data?["email"]) ?? nonempty(data?["user_email"]) ?? nonempty(json?["email"])
+        let accountIdentifier = nonempty(data?["account_id"]) ?? nonempty(json?["account_id"]) ?? email
+        return ProviderSnapshot(provider: .antigravity, accountLabel: email, accountIdentifier: accountIdentifier,
+                                planTitle: plan, status: windows.isEmpty ? .degraded : .connected,
                                 statusMessage: windows.isEmpty ? "Antigravity 暂未返回可读的模型配额。" : nil,
                                 sourceDescription: sourceDescription, windows: windows, modelStatuses: models, fetchedAt: now)
     }

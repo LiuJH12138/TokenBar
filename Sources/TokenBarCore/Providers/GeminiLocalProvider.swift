@@ -37,6 +37,7 @@ public actor GeminiLocalProvider: QuotaProvider {
         refreshID &+= 1
         let id = refreshID
         var token: String?
+        var credentialAccount: String?
         defer { if token == nil { cachedProject = nil } }
         for url in credentialURLs {
             let data: Data
@@ -56,6 +57,7 @@ public actor GeminiLocalProvider: QuotaProvider {
                     return state(.needsAuth, "本机凭证已过期，请运行 gemini 更新登录状态，或在设置中重新导入凭证。", source)
                 }
             }
+            credentialAccount = nonempty(json["email"]) ?? nonempty(json["account"])
             token = access
             break
         }
@@ -76,6 +78,7 @@ public actor GeminiLocalProvider: QuotaProvider {
         }
 
         let key = SHA256.hash(data: Data(token.utf8))
+        let tokenDigest = key.map { String(format: "%02x", $0) }.joined()
         if cachedProject?.key != key { cachedProject = nil }
         var project = cachedProject?.project
         var rediscovered = false
@@ -95,7 +98,10 @@ public actor GeminiLocalProvider: QuotaProvider {
                     let quota = try await post("retrieveUserQuota", token: token, body: project.map { ["project": $0] } ?? [:])
                     guard id == refreshID else { throw QuotaHTTPError.cancelled }
                     if let project { cachedProject = (key, project) }
-                    return parse(quota, source: source)
+                    let accountIdentifier = credentialAccount.map { "account:\($0)" }
+                        ?? project.map { "project:\($0)" }
+                        ?? "token:\(tokenDigest)"
+                    return parse(quota, source: source, accountLabel: credentialAccount, accountIdentifier: accountIdentifier)
                 } catch {
                     guard id == refreshID, project != nil, case .status(let code) = error,
                           [400, 404, 410, 422].contains(code) else { throw error }
@@ -122,7 +128,7 @@ public actor GeminiLocalProvider: QuotaProvider {
         ProviderSnapshot(provider: kind, status: status, statusMessage: message, sourceDescription: source)
     }
 
-    private func parse(_ json: JSONObject, source: String) -> ProviderSnapshot {
+    private func parse(_ json: JSONObject, source: String, accountLabel: String?, accountIdentifier: String?) -> ProviderSnapshot {
         var tiers: [String: QuotaWindow] = [:]
         var models: [ModelAvailability] = []
         var counts: [String: Int] = [:]
@@ -148,7 +154,8 @@ public actor GeminiLocalProvider: QuotaProvider {
                                             available: remaining > 0, availableAt: remaining == 0 ? reset : nil))
         }
         let windows = tiers.values.sorted { ($0.id == "pro" ? "" : $0.id) < ($1.id == "pro" ? "" : $1.id) }
-        return ProviderSnapshot(provider: kind, status: windows.isEmpty ? .degraded : .connected,
+        return ProviderSnapshot(provider: kind, accountLabel: accountLabel, accountIdentifier: accountIdentifier,
+                                status: windows.isEmpty ? .degraded : .connected,
                                 statusMessage: windows.isEmpty ? "Google 暂未返回可读的模型配额。" : nil,
                                 sourceDescription: source, windows: windows, modelStatuses: models)
     }

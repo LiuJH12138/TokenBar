@@ -339,6 +339,15 @@ public final class QuotaHistoryStore {
                                     peakHourlyBurn: burn.max() ?? 0, recentSampleCount: sampleCount)
     }
 
+    @discardableResult
+    public func clearAnonymous(for provider: ProviderKind) -> Bool {
+        let before = series.count
+        series = series.filter { !($0.key.provider == provider && $0.key.accountID == nil) }
+        guard series.count != before else { return false }
+        scheduleWrite()
+        return true
+    }
+
     public func flush() { writer.flush() }
 
     private func scheduleWrite() {

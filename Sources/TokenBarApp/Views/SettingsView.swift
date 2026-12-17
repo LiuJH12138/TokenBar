@@ -370,7 +370,7 @@ struct SettingsView: View {
                             await GeminiWebFetcher.shared.clearWebSession()
                             clearingWebSession = false
                             presentation.webSessionCleared = true
-                            await coordinator.refresh(provider: .geminiWeb)
+                            await coordinator.refreshAfterCredentialChange(provider: .geminiWeb)
                         }
                     }
                     .controlSize(.small)
@@ -693,7 +693,7 @@ struct SettingsView: View {
                 } else {
                     keychainTokenInput = ""
                     keychainFeedback = stored ? "已保存到钥匙串" : "已从钥匙串清除"
-                    Task { await coordinator.refresh(provider: .geminiLocal) }
+                    Task { await coordinator.refreshAfterCredentialChange(provider: .geminiLocal) }
                 }
             } catch {
                 if case .read = operation { hasStoredKeychainToken = nil }

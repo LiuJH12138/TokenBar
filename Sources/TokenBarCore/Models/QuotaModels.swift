@@ -178,6 +178,7 @@ public struct ProviderSnapshot: Identifiable, Codable, Equatable, Sendable {
     public var id: ProviderKind { provider }
     public let provider: ProviderKind
     public let accountLabel: String?
+    public let accountIdentifier: String?
     public let planTitle: String?
     public let status: ProviderAuthStatus
     public let statusMessage: String?
@@ -188,7 +189,7 @@ public struct ProviderSnapshot: Identifiable, Codable, Equatable, Sendable {
     public let isEstimated: Bool
     public let creditBalance: String?
 
-    public var accountID: String? { Self.accountID(for: accountLabel) }
+    public var accountID: String? { Self.accountID(for: accountIdentifier ?? accountLabel) }
 
     static func accountID(for label: String?) -> String? {
         guard let label = label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty else { return nil }
@@ -196,12 +197,17 @@ public struct ProviderSnapshot: Identifiable, Codable, Equatable, Sendable {
             .map { String(format: "%02x", $0) }.joined()
     }
 
-    public init(provider: ProviderKind, accountLabel: String? = nil, planTitle: String? = nil,
+    public init(provider: ProviderKind, accountLabel: String? = nil, accountIdentifier: String? = nil,
+                planTitle: String? = nil,
                 status: ProviderAuthStatus, statusMessage: String? = nil, sourceDescription: String,
                 windows: [QuotaWindow] = [], modelStatuses: [ModelAvailability] = [],
                 fetchedAt: Date = .now, isEstimated: Bool = false, creditBalance: String? = nil) {
         self.provider = provider
         self.accountLabel = accountLabel
+        self.accountIdentifier = accountIdentifier.flatMap {
+            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
         self.planTitle = planTitle
         self.status = status
         self.statusMessage = statusMessage
@@ -222,6 +228,15 @@ public struct ProviderSnapshot: Identifiable, Codable, Equatable, Sendable {
 
     public var headlineRemainingPercent: Double? {
         primaryWindow?.effectiveRemainingPercent
+    }
+
+    /// True when at least one independent quota pool still has usable remaining quota.
+    public var hasAnyAvailablePool: Bool {
+        let baseWindows = provider == .chatgpt ? windows.filter { QuotaWindow.isChatBase($0.id) } : []
+        let active = (baseWindows.isEmpty ? windows : baseWindows).filter { $0.effectiveRemainingPercent != nil }
+        guard !active.isEmpty else { return false }
+        let pools = Dictionary(grouping: active) { $0.resolvedPoolID(for: provider) }
+        return pools.values.contains { pool in !pool.contains(where: \.isDepleted) }
     }
 }
 

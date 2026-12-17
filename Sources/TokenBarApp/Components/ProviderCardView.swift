@@ -114,7 +114,11 @@ struct ProviderCardView: View {
             case .burningFast:
                 pill(text: "偏快", color: Color(nsColor: .systemOrange))
             case .exhausted:
-                pill(text: "已用尽", color: Color(nsColor: .systemRed))
+                if snapshot.hasAnyAvailablePool {
+                    pill(text: "部分用尽", color: Color(nsColor: .systemOrange))
+                } else {
+                    pill(text: "已用尽", color: Color(nsColor: .systemRed))
+                }
             case .comfortable, .onTrack, .unknown:
                 EmptyView()
             }

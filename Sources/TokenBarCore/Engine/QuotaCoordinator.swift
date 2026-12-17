@@ -115,6 +115,16 @@ import Observation
         for task in tasks { await task.value }
     }
 
+    /// Cancels any in-flight request from a previous account/session, isolates anonymous history and reset state,
+    /// and starts a fresh fetch for the updated credential or web session.
+    public func refreshAfterCredentialChange(provider kind: ProviderKind) async {
+        clearSource(kind)
+        isolateAnonymousState(for: kind)
+        scheduleResetWakeup()
+        let tasks = beginRefresh([kind], force: true, run: nil)
+        for task in tasks { await task.value }
+    }
+
     public func popoverDidOpen() async { await refreshAll() }
 
     @discardableResult
@@ -252,6 +262,13 @@ import Observation
         lastFetch[kind] = nil
     }
 
+    private func isolateAnonymousState(for kind: ProviderKind) {
+        let clearedHistory = historyStore.clearAnonymous(for: kind)
+        detector.clearAnonymous(for: kind)
+        recentResetEvents.removeAll { $0.provider == kind }
+        if clearedHistory { historyVersion &+= 1 }
+    }
+
     private func pause() {
         sleeping = true
         startup?.cancel()
@@ -289,7 +306,10 @@ import Observation
             changed.insert(.antigravity)
             if usesDefaultProviders { providers[.antigravity] = AntigravityProvider(customCLIPath: antigravityPath) }
         }
-        for kind in changed { clearSource(kind) }
+        for kind in changed {
+            clearSource(kind)
+            isolateAnonymousState(for: kind)
+        }
         if !changed.isEmpty { scheduleResetWakeup() }
         return changed
     }

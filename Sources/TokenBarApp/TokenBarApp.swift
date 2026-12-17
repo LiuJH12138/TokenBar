@@ -44,8 +44,12 @@ final class TokenBarAppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
     func openWebLogin() {
         settingsController.webLoginWillOpen()
         webLoginController.show { [weak self] in
-            Task { await self?.coordinator.refresh(provider: .geminiWeb) }
+            Task { await self?.coordinator.refreshAfterCredentialChange(provider: .geminiWeb) }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        coordinator.stop()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

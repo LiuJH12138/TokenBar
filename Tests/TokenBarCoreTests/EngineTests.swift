@@ -595,6 +595,7 @@ func hourlyAllocationAcrossMidnightAndDST(example: (String, String, [Int])) thro
     #expect(detector.detect(in: high, now: instant).count == 1)
     #expect(memory.data(forKey: "TokenBar.resetReadings.v2") == nil)
     detector.flush()
+    #expect(memory.data(forKey: "TokenBar.resetReadings.v1") == nil)
     let key = "TokenBar.resetReadings.v2"
     let data = try #require(memory.data(forKey: key))
     #expect(!String(decoding: data, as: UTF8.self).contains("dev@example.invalid"))
@@ -923,8 +924,8 @@ extension CoordinatorTests {
         #expect(fixture.notifications.lowProviders.count == 2)
         fixture.settings.customGeminiCredsPath = "/fixture/gemini-v2"
         fixture.settings.customAntigravityCLIPath = "/fixture/agy-v2"
-        try await waitFor { coordinator.historyVersion == 4 && !coordinator.isRefreshing && fixture.time.timerCount == 1 }
-        #expect(local.calls == 2 && agy.calls == 2)
+        try await waitFor { local.calls == 2 && agy.calls == 2 && !coordinator.isRefreshing && fixture.time.timerCount == 1 }
+        #expect(coordinator.historyVersion >= 4)
         #expect(fixture.notifications.lowProviders.count == 4)
         #expect(!fixture.time.hasTimer(in: 20))
         fixture.settings.enabledProviders.remove(.geminiLocal)
@@ -1071,5 +1072,76 @@ extension CoordinatorTests {
         #expect(retry.currentRemainingPercent == 98)
         #expect(NotificationManager.resetContent(for: retry).title.contains("98%"))
         #expect(coordinator.recentResetEvents.count == 1)
+    }
+
+    @Test func credentialChangeCancelsInFlightAndIsolatesAnonymousState() async throws {
+        let fixture = Fixture(alerts: true)
+        fixture.settings.enabledProviders = [.geminiWeb]
+        let first = ProviderSnapshot(provider: .geminiWeb, status: .connected, sourceDescription: "web",
+                                     windows: [QuotaWindow(id: "five-hour", label: "5 小时", usedPercent: 90)],
+                                     fetchedAt: at(0))
+        let stale = ProviderSnapshot(provider: .geminiWeb, status: .connected, sourceDescription: "web",
+                                     windows: [QuotaWindow(id: "five-hour", label: "5 小时", usedPercent: 95)],
+                                     fetchedAt: at(60))
+        let fresh = ProviderSnapshot(provider: .geminiWeb, status: .connected, sourceDescription: "web",
+                                     windows: [QuotaWindow(id: "five-hour", label: "5 小时", usedPercent: 0)],
+                                     fetchedAt: at(120))
+        let provider = TestProvider(first, stale, fresh)
+        let coordinator = fixture.coordinator(provider)
+        defer { coordinator.stop() }
+        // First account (anonymous) records 90% used (10% remaining).
+        await coordinator.refresh(provider: .geminiWeb)
+        #expect(coordinator.snapshots[.geminiWeb]?.primaryWindow?.remainingPercent == 10)
+        // Start an in-flight fetch for the old account.
+        provider.blockNext = true
+        let staleFetch = Task { await coordinator.refresh(provider: .geminiWeb) }
+        try await waitFor { provider.calls == 2 }
+        // User logs into a new account while the old request is still in-flight.
+        fixture.time.advance(120)
+        let replacement = Task { await coordinator.refreshAfterCredentialChange(provider: .geminiWeb) }
+        try await waitFor { provider.calls == 3 }
+        // Let the stale old-account request return after credential change.
+        provider.release()
+        await replacement.value
+        await staleFetch.value
+        // New account's 100% remaining wins, stale 5% is ignored, and no false cross-account reset fires.
+        #expect(coordinator.snapshots[.geminiWeb]?.primaryWindow?.remainingPercent == 100)
+        #expect(coordinator.recentResetEvents.isEmpty)
+        #expect(fixture.notifications.resetEvents.isEmpty)
+        #expect(coordinator.usageSummary(for: .geminiWeb, now: at(120)).totalBurn24h == 0)
+    }
+
+    @Test func antigravityDistinctPoolsWithSameDisplayName() throws {
+        let payload = #"""
+        {"status":"SUCCESS","command":{"name":"/usage","data":{"groups":[
+            {"id":"gemini-a","name":"Gemini A","buckets":[{"window":"5h","remaining_fraction":0.0}]},
+            {"id":"gemini-b","name":"Gemini B","buckets":[{"window":"5h","remaining_fraction":0.8}]}
+        ]}}}
+        """#
+        let first = AntigravityUsageParser.parse(stdout: Data(payload.utf8), now: at(0))
+        #expect(first.windows.count == 2)
+        #expect(Set(first.windows.compactMap(\.poolID)) == ["gemini-a", "gemini-b"])
+        #expect(first.hasAnyAvailablePool)
+        let recommendation = SmartRecommendationEngine.recommend(from: [first], now: at(0))
+        #expect(recommendation.recommendedProvider == .antigravity)
+
+        // Both pools record independent 24h consumption without collapsing under the shared "Gemini" label.
+        let store = QuotaHistoryStore(defaults: InMemoryKeyValueStore(), now: at(0))
+        let initial = AntigravityUsageParser.parse(stdout: Data(#"""
+        {"status":"SUCCESS","command":{"name":"/usage","data":{"groups":[
+            {"id":"gemini-a","name":"Gemini A","buckets":[{"window":"5h","remaining_fraction":0.9}]},
+            {"id":"gemini-b","name":"Gemini B","buckets":[{"window":"5h","remaining_fraction":0.8}]}
+        ]}}}
+        """#.utf8), now: at(0))
+        let later = AntigravityUsageParser.parse(stdout: Data(#"""
+        {"status":"SUCCESS","command":{"name":"/usage","data":{"groups":[
+            {"id":"gemini-a","name":"Gemini A","buckets":[{"window":"5h","remaining_fraction":0.7}]},
+            {"id":"gemini-b","name":"Gemini B","buckets":[{"window":"5h","remaining_fraction":0.5}]}
+        ]}}}
+        """#.utf8), now: at(1800))
+        store.record(snapshot: initial, now: at(0))
+        store.record(snapshot: later, now: at(1800))
+        let summary = store.usageSummary(for: .antigravity, now: at(1800))
+        #expect(abs(summary.totalBurn24h - 50) < 0.01)
     }
 }
