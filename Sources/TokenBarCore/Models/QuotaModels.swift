@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum ProviderKind: String, CaseIterable, Codable, Sendable, Identifiable {
@@ -33,37 +34,48 @@ public enum HUDDockEdge: String, CaseIterable, Codable, Sendable {
 public struct QuotaWindow: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let label: String
-    private let reportedUsage: Double
-    public var usedPercent: Double { min(100, max(0, reportedUsage)) }
-    public var remainingPercent: Double { 100 - usedPercent }
+    public let poolID: String?
+    private let reportedUsage: Double?
+    public var hasValidUsage: Bool { reportedUsage?.isFinite == true }
+    // Keep the numeric API safe for existing views, which convert these values to Int.
+    public var usedPercent: Double {
+        guard let reportedUsage, reportedUsage.isFinite else { return 100 }
+        return min(100, max(0, reportedUsage))
+    }
+    public var remainingPercent: Double { isLimitReached ? 0 : 100 - usedPercent }
+    public var effectiveRemainingPercent: Double? { hasValidUsage || isLimitReached ? remainingPercent : nil }
+    public var isDepleted: Bool { effectiveRemainingPercent == 0 }
     public let windowDurationSeconds: TimeInterval?
     public let resetAt: Date?
     public let resetTextFallback: String?
     public let isLimitReached: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case id, label, reportedUsage = "usedPercent", windowDurationSeconds, resetAt, resetTextFallback, isLimitReached
+        case id, label, poolID, reportedUsage = "usedPercent", windowDurationSeconds, resetAt, resetTextFallback, isLimitReached
     }
 
     public init(id: String, label: String, usedPercent: Double, windowDurationSeconds: TimeInterval? = nil,
-                resetAt: Date? = nil, resetTextFallback: String? = nil, isLimitReached: Bool = false) {
+                resetAt: Date? = nil, resetTextFallback: String? = nil, isLimitReached: Bool = false,
+                poolID: String? = nil) {
         self.id = id
         self.label = label
-        self.reportedUsage = usedPercent.isFinite ? min(100, max(0, usedPercent)) : 0
-        self.windowDurationSeconds = windowDurationSeconds
-        self.resetAt = resetAt
+        self.poolID = poolID.flatMap { $0.isEmpty ? nil : $0 }
+        self.reportedUsage = usedPercent.isFinite ? min(100, max(0, usedPercent)) : nil
+        self.windowDurationSeconds = windowDurationSeconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        self.resetAt = resetAt.flatMap { $0.timeIntervalSinceReferenceDate.isFinite ? $0 : nil }
         self.resetTextFallback = resetTextFallback
         self.isLimitReached = isLimitReached
     }
 
     public func timeRemainingFraction(now: Date = .now) -> Double? {
-        guard let resetAt, let duration = windowDurationSeconds, duration > 0 else { return nil }
-        return min(1, max(0, resetAt.timeIntervalSince(now) / duration))
+        guard let seconds = resetAt?.timeIntervalSince(now), seconds.isFinite,
+              let duration = windowDurationSeconds, duration.isFinite, duration > 0 else { return nil }
+        return min(1, max(0, seconds / duration))
     }
 
     public func paceStatus(now: Date = .now) -> PaceStatus {
-        if isLimitReached || remainingPercent == 0 { return .exhausted }
-        guard let seconds = resetAt?.timeIntervalSince(now), seconds > 0 else { return .unknown }
+        if isDepleted { return .exhausted }
+        guard hasValidUsage, let seconds = resetAt?.timeIntervalSince(now), seconds.isFinite, seconds > 0 else { return .unknown }
         if seconds <= 7200 && remainingPercent >= 20 { return .expiringUnused }
         guard let fraction = timeRemainingFraction(now: now) else { return .unknown }
         let difference = remainingPercent - fraction * 100
@@ -96,32 +108,55 @@ public struct QuotaWindow: Identifiable, Codable, Equatable, Sendable {
         return "\(minutes)m"
     }
 
-    public func formattedResetClock() -> String? {
-        guard let resetAt else { return nil }
-        let calendar = Calendar.current
-        if calendar.isDateInToday(resetAt) {
-            return "今天 " + resetAt.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-        }
-        return resetAt.formatted(
-            Date.FormatStyle(locale: Locale(identifier: "zh_CN"), calendar: calendar, timeZone: calendar.timeZone)
-                .weekday(.abbreviated)
-                .hour(.twoDigits(amPM: .omitted))
-                .minute(.twoDigits)
-        )
+    public func formattedResetClock(now: Date = .now, calendar: Calendar = .current) -> String? {
+        guard let text = formattedCompactResetClock(now: now, calendar: calendar), let resetAt else { return nil }
+        return calendar.isDate(resetAt, inSameDayAs: now) ? "今天 " + text : text
     }
 
-    public func formattedCompactResetClock() -> String? {
-        guard let resetAt else { return nil }
-        let calendar = Calendar.current
-        if calendar.isDateInToday(resetAt) {
-            return resetAt.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+    public func formattedCompactResetClock(now: Date = .now, calendar: Calendar = .current) -> String? {
+        guard let resetAt, resetAt.timeIntervalSinceReferenceDate.isFinite, now.timeIntervalSinceReferenceDate.isFinite,
+              (Date.distantPast...Date.distantFuture).contains(resetAt) else { return nil }
+        let style = Date.FormatStyle(locale: Locale(identifier: "zh_CN"), calendar: calendar, timeZone: calendar.timeZone)
+            .hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
+        return resetAt.formatted(calendar.isDate(resetAt, inSameDayAs: now) ? style : style.weekday(.abbreviated))
+    }
+
+    /// Older providers expose a model group through the label or bucket ID only.
+    func resolvedPoolID(for provider: ProviderKind) -> String {
+        if let poolID, !poolID.isEmpty { return poolID }
+        return Self.fallbackPoolID(for: provider, id: id, label: label)
+    }
+
+    static func isChatBase(_ id: String) -> Bool { id == "primary" || id == "secondary" }
+
+    static func fallbackPoolID(for provider: ProviderKind, id: String, label: String = "") -> String {
+        switch provider {
+        case .geminiLocal: return id
+        case .antigravity:
+            if let separator = label.range(of: " · ") { return String(label[..<separator.lowerBound]) }
+            for suffix in ["-5h", "-five-hour", "-daily", "-24h", "-weekly", "-7d"] where id.hasSuffix(suffix) {
+                return String(id.dropLast(suffix.count))
+            }
+            return id
+        case .chatgpt, .geminiWeb: return "base"
         }
-        return resetAt.formatted(
-            Date.FormatStyle(locale: Locale(identifier: "zh_CN"), calendar: calendar, timeZone: calendar.timeZone)
-                .weekday(.abbreviated)
-                .hour(.twoDigits(amPM: .omitted))
-                .minute(.twoDigits)
-        )
+    }
+}
+
+struct QuotaSeriesKey: Codable, Hashable, Sendable {
+    let provider: ProviderKind
+    let accountID: String?
+    let windowId: String
+}
+
+enum QuotaCycle {
+    static func resetAdvanced(from previous: Date?, to current: Date?) -> Bool {
+        guard let previous, let current else { return false }
+        return current.timeIntervalSince(previous) > 600
+    }
+
+    static func recovered(from previous: Double, to current: Double) -> Bool {
+        current >= 98 && current - previous >= 15
     }
 }
 
@@ -153,6 +188,14 @@ public struct ProviderSnapshot: Identifiable, Codable, Equatable, Sendable {
     public let isEstimated: Bool
     public let creditBalance: String?
 
+    public var accountID: String? { Self.accountID(for: accountLabel) }
+
+    static func accountID(for label: String?) -> String? {
+        guard let label = label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty else { return nil }
+        return SHA256.hash(data: Data(label.precomposedStringWithCanonicalMapping.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
     public init(provider: ProviderKind, accountLabel: String? = nil, planTitle: String? = nil,
                 status: ProviderAuthStatus, statusMessage: String? = nil, sourceDescription: String,
                 windows: [QuotaWindow] = [], modelStatuses: [ModelAvailability] = [],
@@ -171,14 +214,14 @@ public struct ProviderSnapshot: Identifiable, Codable, Equatable, Sendable {
     }
 
     public var primaryWindow: QuotaWindow? {
-        let baseWindows = provider == .chatgpt ? windows.filter { ["primary", "secondary"].contains($0.id) } : []
-        return (baseWindows.isEmpty ? windows : baseWindows).min {
-            ($0.isLimitReached ? 0 : $0.remainingPercent) < ($1.isLimitReached ? 0 : $1.remainingPercent)
+        let baseWindows = provider == .chatgpt ? windows.filter { QuotaWindow.isChatBase($0.id) } : []
+        return (baseWindows.isEmpty ? windows : baseWindows).filter { $0.effectiveRemainingPercent != nil }.min {
+            ($0.remainingPercent, $0.id) < ($1.remainingPercent, $1.id)
         }
     }
 
     public var headlineRemainingPercent: Double? {
-        primaryWindow.map { $0.isLimitReached ? 0 : $0.remainingPercent }
+        primaryWindow?.effectiveRemainingPercent
     }
 }
 
