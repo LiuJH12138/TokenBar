@@ -3,7 +3,10 @@ import Foundation
 public struct QuotaSample: Codable, Equatable, Sendable {
     public let timestamp: Date
     public let provider: ProviderKind
+    public let accountID: String?
     public let windowId: String
+    public let poolID: String?
+    public let windowDurationSeconds: TimeInterval?
     public let usedPercent: Double
     public let remainingPercent: Double
     public let resetAt: Date?
@@ -14,14 +17,72 @@ public struct QuotaSample: Codable, Equatable, Sendable {
         windowId: String,
         usedPercent: Double,
         remainingPercent: Double,
-        resetAt: Date?
+        resetAt: Date?,
+        accountID: String? = nil,
+        poolID: String? = nil,
+        windowDurationSeconds: TimeInterval? = nil
     ) {
         self.timestamp = timestamp
         self.provider = provider
+        self.accountID = accountID
         self.windowId = windowId
+        self.poolID = poolID
+        self.windowDurationSeconds = windowDurationSeconds
         self.usedPercent = usedPercent
         self.remainingPercent = remainingPercent
         self.resetAt = resetAt
+    }
+
+    fileprivate var seriesKey: QuotaSeriesKey {
+        QuotaSeriesKey(provider: provider, accountID: accountID, windowId: windowId)
+    }
+
+    /// Prefer the actual cadence. Older samples only have the provider's window ID.
+    private var cadence: TimeInterval {
+        if let duration = windowDurationSeconds, duration.isFinite, duration > 0 { return duration }
+        let id = windowId.lowercased().replacingOccurrences(of: "_", with: "-")
+        if ["primary", "pro", "flash"].contains(id) || id.contains("5h") || id.contains("five-hour") { return 18_000 }
+        if id.contains("daily") || id.contains("24h") { return 86_400 }
+        if id == "secondary" || id.contains("weekly") || id.contains("7d") { return 604_800 }
+        return .greatestFiniteMagnitude
+    }
+
+    fileprivate var selectionOrder: (Int, TimeInterval, String) {
+        let addon = provider == .chatgpt && !QuotaWindow.isChatBase(windowId)
+        return (addon ? 1 : 0, cadence, windowId)
+    }
+}
+
+/// Both charts use the same reset boundary and zero baseline. An observed correction alone
+/// breaks the old rate, but is not enough to charge all of the current usage again.
+private struct UsageInterval {
+    let start: Date
+    let end: Date
+    let delta: Double
+    let reset: Bool
+    var seconds: TimeInterval { end.timeIntervalSince(start) }
+
+    init(_ previous: QuotaSample, _ current: QuotaSample) {
+        end = current.timestamp
+        let moved = QuotaCycle.resetAdvanced(from: previous.resetAt, to: current.resetAt)
+        let fell = current.usedPercent + 1 < previous.usedPercent
+        reset = moved || fell
+        if reset {
+            let boundary = previous.resetAt.flatMap { ($0 >= previous.timestamp && $0 <= current.timestamp) ? $0 : nil }
+            let newStart = current.resetAt.flatMap { date in current.windowDurationSeconds.map { date.addingTimeInterval(-$0) } }
+                .flatMap { ($0 >= previous.timestamp && $0 <= current.timestamp) ? $0 : nil }
+            let recoveredWithoutDate = previous.resetAt == nil && current.resetAt == nil
+                && QuotaCycle.recovered(from: previous.remainingPercent, to: current.remainingPercent)
+            start = newStart ?? boundary ?? current.timestamp
+            delta = moved || boundary != nil || newStart != nil || recoveredWithoutDate ? current.usedPercent : 0
+        } else {
+            start = previous.timestamp
+            delta = max(0, current.usedPercent - previous.usedPercent)
+        }
+    }
+
+    func overlap(from lower: Date, to upper: Date) -> TimeInterval {
+        max(0, min(end, upper).timeIntervalSince(max(start, lower)))
     }
 }
 
@@ -44,17 +105,18 @@ public struct WindowBurnMetrics: Equatable, Sendable {
     }
 
     public var formattedBurnRate: String? {
-        guard let rate = burnRatePerHour, rate.isFinite else { return nil }
+        guard let rate = burnRatePerHour, rate.isFinite, rate >= 0 else { return nil }
         if rate < 0.05 { return "0%/h" }
-        if rate >= 10 { return "\(Int(rate.rounded()))%/h" }
+        if rate >= 10 { return Int(exactly: rate.rounded()).map { "\($0)%/h" } }
         return String(format: "%.1f%%/h", rate)
     }
 
     public func formattedProjection(window: QuotaWindow, now: Date = .now) -> String? {
-        if window.isLimitReached || window.remainingPercent <= 0.1 {
+        guard let remaining = window.effectiveRemainingPercent else { return nil }
+        if remaining <= 0.1 {
             return "已耗尽"
         }
-        if let hours = estimatedHoursUntilExhausted,
+        if let hours = estimatedHoursUntilExhausted, hours.isFinite,
            let resetAt = window.resetAt,
            hours * 3600 < resetAt.timeIntervalSince(now),
            hours > 0 {
@@ -64,7 +126,7 @@ public struct WindowBurnMetrics: Equatable, Sendable {
             }
             return String(format: "约 %.1fh 后耗尽", hours)
         }
-        if let projected = projectedRemainingAtReset {
+        if let projected = projectedRemainingAtReset, (0...100).contains(projected) {
             return "重置时预计剩 \(Int(projected.rounded()))%"
         }
         return nil
@@ -86,7 +148,9 @@ public struct HourlyBurnBucket: Identifiable, Equatable, Sendable {
 }
 
 public struct ProviderUsageSummary: Equatable, Sendable {
+    /// The current local hour and the 23 previous clock hours.
     public let buckets: [HourlyBurnBucket]
+    /// Exact rolling 24 hours, including the earlier partial hour outside the displayed bars.
     public let totalBurn24h: Double
     public let peakHourlyBurn: Double
     public let recentSampleCount: Int
@@ -101,205 +165,187 @@ public struct ProviderUsageSummary: Equatable, Sendable {
 
 @MainActor
 public final class QuotaHistoryStore {
-    private let defaults: UserDefaults
-    private let key = "TokenBar.quotaHistory.v1"
-    private var samples: [QuotaSample]
-    private let maxAgeSeconds: TimeInterval = 48 * 3600
-    private let maxSamples = 2_000
+    private let defaults: any KeyValueStore
+    private let writer = CoalescedWrite()
+    private let key = "TokenBar.quotaHistory.v2"
+    private var series: [QuotaSeriesKey: [QuotaSample]] = [:]
+    private static let maxAge: TimeInterval = 48 * 3600
+    // At two-minute intervals a full 48 hours needs 1,441 readings per window.
+    private static let maxPerSeries = 2_000
 
-    public init(defaults: UserDefaults = .standard) {
+    public init(defaults: any KeyValueStore = UserDefaults.standard, now: Date = .now) {
         self.defaults = defaults
-        samples = defaults.data(forKey: key)
-            .flatMap { try? JSONDecoder().decode([QuotaSample].self, from: $0) } ?? []
+        let current = defaults.data(forKey: key)
+        guard let data = current ?? defaults.data(forKey: "TokenBar.quotaHistory.v1"),
+              let records = try? JSONDecoder().decode([StoredRecord<QuotaSample>].self, from: data) else { return }
+        let valid = records.compactMap(\.value).filter {
+            Self.valid($0.timestamp, now: now) && (0...100).contains($0.usedPercent)
+                && (0...100).contains($0.remainingPercent) && $0.resetAt?.timeIntervalSinceReferenceDate.isFinite != false
+        }
+        series = Dictionary(grouping: valid, by: \.seriesKey).mapValues {
+            Array($0.sorted { $0.timestamp < $1.timestamp }.suffix(Self.maxPerSeries))
+        }
+        if current == nil || records.count != valid.count { scheduleWrite() }
+    }
+
+    private static func valid(_ timestamp: Date, now: Date) -> Bool {
+        let age = now.timeIntervalSince(timestamp)
+        return age.isFinite && age >= 0 && age <= maxAge
     }
 
     public func record(snapshot: ProviderSnapshot, now: Date = .now) {
-        guard snapshot.status == .connected, !snapshot.isEstimated, !snapshot.windows.isEmpty else { return }
-        let ts = snapshot.fetchedAt
+        let timestamp = snapshot.fetchedAt
+        guard snapshot.status == .connected, !snapshot.isEstimated, Self.valid(timestamp, now: now) else { return }
+        // Series are chronological. A clock rollback can invalidate the tail as well as the head.
         var changed = false
-
-        for window in snapshot.windows {
-            let remaining = window.isLimitReached ? 0 : window.remainingPercent
-            let used = 100 - remaining
-            if let last = samples.last(where: { $0.provider == snapshot.provider && $0.windowId == window.id }) {
-                let tooClose = abs(ts.timeIntervalSince(last.timestamp)) < 50
-                let unchanged = abs(last.usedPercent - used) < 0.05 && last.resetAt == window.resetAt
-                if tooClose && unchanged { continue }
-            }
-            samples.append(QuotaSample(
-                timestamp: ts,
-                provider: snapshot.provider,
-                windowId: window.id,
-                usedPercent: used,
-                remainingPercent: remaining,
-                resetAt: window.resetAt
-            ))
+        for key in Array(series.keys) {
+            guard let first = series[key]?.first, let last = series[key]?.last,
+                  !Self.valid(first.timestamp, now: now) || !Self.valid(last.timestamp, now: now) else { continue }
+            series[key]?.removeAll { !Self.valid($0.timestamp, now: now) }
+            if series[key]?.isEmpty == true { series[key] = nil }
             changed = true
         }
 
-        let cutoff = now.addingTimeInterval(-maxAgeSeconds)
-        let beforePrune = samples.count
-        samples.removeAll { $0.timestamp < cutoff }
-        if samples.count > maxSamples {
-            samples.removeFirst(samples.count - maxSamples)
+        let accountID = snapshot.accountID
+        for window in snapshot.windows {
+            guard let remaining = window.effectiveRemainingPercent else { continue }
+            let sample = QuotaSample(timestamp: timestamp, provider: snapshot.provider, windowId: window.id,
+                                     usedPercent: 100 - remaining, remainingPercent: remaining, resetAt: window.resetAt,
+                                     accountID: accountID, poolID: window.resolvedPoolID(for: snapshot.provider),
+                                     windowDurationSeconds: window.windowDurationSeconds)
+            let key = sample.seriesKey
+            if let last = series[key]?.last {
+                let dt = timestamp.timeIntervalSince(last.timestamp)
+                guard dt >= 0 else { continue }
+                if dt < 50, abs(last.usedPercent - sample.usedPercent) < 0.05, last.resetAt == sample.resetAt,
+                   last.poolID == sample.poolID, last.windowDurationSeconds == sample.windowDurationSeconds { continue }
+            }
+            series[key, default: []].append(sample)
+            if series[key, default: []].count > Self.maxPerSeries { series[key]?.removeFirst() }
+            changed = true
         }
-        if changed || samples.count != beforePrune {
-            persist()
-        }
+        if changed { scheduleWrite() }
     }
 
-    public func burnMetrics(for provider: ProviderKind, window: QuotaWindow, now: Date = .now) -> WindowBurnMetrics {
-        let series = samples
-            .filter { $0.provider == provider && $0.windowId == window.id && $0.timestamp <= now.addingTimeInterval(5) }
-            .sorted { $0.timestamp < $1.timestamp }
-
-        // 1. Live burn rate from recent historical deltas within the active reset cycle (last 3 hours).
-        let liveWindowCutoff = now.addingTimeInterval(-3 * 3600)
-        var recentDeltaUsed: Double = 0
-        var recentElapsedSeconds: TimeInterval = 0
-
-        if series.count >= 2 {
-            for idx in 1..<series.count {
-                let prev = series[idx - 1]
-                let curr = series[idx]
-                guard curr.timestamp >= liveWindowCutoff else { continue }
-                let dt = curr.timestamp.timeIntervalSince(prev.timestamp)
-                guard dt > 10, dt < 4 * 3600 else { continue }
-                // Skip across a reset boundary (usedPercent dropped sharply or resetAt shifted forward significantly).
-                let resetShifted: Bool = {
-                    guard let pReset = prev.resetAt, let cReset = curr.resetAt else { return false }
-                    return cReset.timeIntervalSince(pReset) > 600
-                }()
-                if resetShifted || curr.usedPercent + 1.0 < prev.usedPercent {
-                    recentDeltaUsed = 0
-                    recentElapsedSeconds = 0
-                    continue
-                }
-                let delta = max(0, curr.usedPercent - prev.usedPercent)
-                recentDeltaUsed += delta
-                recentElapsedSeconds += dt
+    public func burnMetrics(for provider: ProviderKind, window: QuotaWindow, accountID: String? = nil,
+                            now: Date = .now) -> WindowBurnMetrics {
+        guard let remaining = window.effectiveRemainingPercent, now.timeIntervalSinceReferenceDate.isFinite else {
+            return WindowBurnMetrics()
+        }
+        let key = QuotaSeriesKey(provider: provider, accountID: accountID, windowId: window.id)
+        let samples = series[key] ?? []
+        let cutoff = now.addingTimeInterval(-3 * 3600)
+        var consumed = 0.0
+        var elapsed = 0.0
+        for (previous, current) in zip(samples, samples.dropFirst()) where current.timestamp >= cutoff && current.timestamp <= now {
+            let interval = UsageInterval(previous, current)
+            if interval.reset {
+                consumed = 0
+                elapsed = 0
             }
+            if interval.reset && interval.seconds == 0 {
+                consumed += interval.delta
+                continue
+            }
+            guard interval.reset || interval.seconds > 10 else { continue }
+            let overlap = interval.overlap(from: cutoff, to: now)
+            consumed += interval.delta * overlap / interval.seconds
+            elapsed += overlap
         }
 
         var rate: Double?
         var isWindowAverage = false
-
-        if recentElapsedSeconds >= 180, recentDeltaUsed > 0.05 {
-            rate = recentDeltaUsed / (recentElapsedSeconds / 3600.0)
-            isWindowAverage = false
-        } else if let duration = window.windowDurationSeconds,
-                  let resetAt = window.resetAt,
-                  duration > 0 {
-            let remainingSec = resetAt.timeIntervalSince(now)
-            let elapsedSec = duration - remainingSec
-            if elapsedSec >= 300, elapsedSec <= duration, window.usedPercent > 0.2 {
-                rate = window.usedPercent / (elapsedSec / 3600.0)
+        if elapsed >= 180 {
+            rate = consumed > 0.05 ? consumed * 3600 / elapsed : 0
+        } else if let duration = window.windowDurationSeconds, let resetAt = window.resetAt {
+            let elapsedInWindow = duration - resetAt.timeIntervalSince(now)
+            if elapsedInWindow >= 300, elapsedInWindow <= duration, 100 - remaining > 0.2 {
+                rate = (100 - remaining) * 3600 / elapsedInWindow
                 isWindowAverage = true
-            } else if recentElapsedSeconds >= 180 {
-                rate = 0
-                isWindowAverage = false
             }
-        } else if recentElapsedSeconds >= 180 {
-            rate = 0
-            isWindowAverage = false
         }
-
-        guard let burnRate = rate, burnRate.isFinite else {
-            return WindowBurnMetrics()
+        guard let rate, rate.isFinite else { return WindowBurnMetrics() }
+        let projected = window.resetAt.map { reset in
+            min(100, max(0, remaining - rate * max(0, reset.timeIntervalSince(now) / 3600)))
         }
-
-        let remaining = window.isLimitReached ? 0 : window.remainingPercent
-        var projectedRemaining: Double?
-        if let resetAt = window.resetAt {
-            let hoursLeft = max(0, resetAt.timeIntervalSince(now) / 3600.0)
-            projectedRemaining = min(100, max(0, remaining - burnRate * hoursLeft))
-        }
-
-        let hoursToZero: Double? = burnRate > 0.05 ? (remaining / burnRate) : nil
-
-        return WindowBurnMetrics(
-            burnRatePerHour: burnRate,
-            projectedRemainingAtReset: projectedRemaining,
-            estimatedHoursUntilExhausted: hoursToZero,
-            isWindowAverage: isWindowAverage
-        )
+        return WindowBurnMetrics(burnRatePerHour: rate, projectedRemainingAtReset: projected,
+                                 estimatedHoursUntilExhausted: rate > 0.05 ? remaining / rate : nil,
+                                 isWindowAverage: isWindowAverage)
     }
 
-    public func usageSummary(for provider: ProviderKind, preferredWindowIds: [String]? = nil, now: Date = .now) -> ProviderUsageSummary {
-        let calendar = Calendar.current
-        let currentHourStart = calendar.dateInterval(of: .hour, for: now)?.start ?? now
-        let start24h = currentHourStart.addingTimeInterval(-23 * 3600)
+    /// A pool can have a simultaneous short and weekly limit. Use only its shortest available
+    /// cadence, while still counting independent pools (e.g. Gemini Pro and Flash) separately.
+    private func selectedSeries(for provider: ProviderKind, accountID: String?, preferredWindowIds: [String]?,
+                                from start: Date, to now: Date) -> [[QuotaSample]] {
+        let preferred = Set(preferredWindowIds ?? [])
+        var choices: [String: QuotaSample] = [:]
+        for (key, samples) in series where key.provider == provider && key.accountID == accountID {
+            guard preferred.isEmpty || preferred.contains(key.windowId),
+                  let sample = samples.last(where: { $0.timestamp <= now }), sample.timestamp >= start else { continue }
+            let pool = sample.poolID ?? QuotaWindow.fallbackPoolID(for: provider, id: key.windowId)
+            if let chosen = choices[pool], chosen.selectionOrder <= sample.selectionOrder { continue }
+            choices[pool] = sample
+        }
+        return choices.keys.sorted().compactMap { pool in choices[pool].flatMap { series[$0.seriesKey] } }
+    }
 
-        var hourlyBurn = Array(repeating: 0.0, count: 24)
-        var hourlyCounts = Array(repeating: 0, count: 24)
-
-        let providerSamples = samples
-            .filter { $0.provider == provider && $0.timestamp >= start24h.addingTimeInterval(-3600) }
-            .sorted { $0.timestamp < $1.timestamp }
-
-        // Group by windowId; prefer short-term (5h/primary) windows when present to avoid double-counting overlapping 5h + 7d pools.
-        let grouped = Dictionary(grouping: providerSamples, by: \.windowId)
-        let candidateIds: [String]
-        if let preferredWindowIds, !preferredWindowIds.isEmpty {
-            candidateIds = preferredWindowIds.filter { grouped[$0] != nil }
-        } else {
-            let shortTerm = grouped.keys.filter { id in
-                let lower = id.lowercased()
-                return lower == "primary" || lower.contains("5h") || lower == "pro" || lower == "flash"
-            }
-            candidateIds = shortTerm.isEmpty ? Array(grouped.keys) : shortTerm
+    public func usageSummary(for provider: ProviderKind, preferredWindowIds: [String]? = nil, accountID: String? = nil,
+                             now: Date = .now, calendar: Calendar = .current) -> ProviderUsageSummary {
+        // Anchor once in local time, then step through elapsed hours (including both fall-back hours).
+        let validNow = now.timeIntervalSinceReferenceDate.isFinite && (Date.distantPast...Date.distantFuture).contains(now)
+        let hour = validNow ? calendar.dateInterval(of: .hour, for: now)?.start ?? now : Date(timeIntervalSince1970: 0)
+        let start = hour.addingTimeInterval(-23 * 3600)
+        let cutoff = now.addingTimeInterval(-24 * 3600)
+        var total = 0.0
+        var sampleCount = 0
+        var burn = Array(repeating: 0.0, count: 24)
+        var counts = Array(repeating: 0, count: 24)
+        func bucket(for date: Date) -> Int? {
+            let offset = date.timeIntervalSince(start) / 3600
+            guard offset.isFinite && offset >= 0 && offset < 24 else { return nil }
+            return Int(offset)
         }
 
-        var recentSampleCount = 0
-        for windowId in candidateIds {
-            guard let series = grouped[windowId], !series.isEmpty else { continue }
-            for sample in series where sample.timestamp >= start24h {
-                let idx = Int(sample.timestamp.timeIntervalSince(start24h) / 3600.0)
-                if (0..<24).contains(idx) {
-                    hourlyCounts[idx] += 1
-                    recentSampleCount += 1
-                }
+        let selected = validNow ? selectedSeries(for: provider, accountID: accountID, preferredWindowIds: preferredWindowIds,
+                                                  from: cutoff, to: now) : []
+        for samples in selected {
+            for sample in samples where sample.timestamp >= cutoff && sample.timestamp <= now {
+                sampleCount += 1
+                if let index = bucket(for: sample.timestamp) { counts[index] += 1 }
             }
-            guard series.count >= 2 else { continue }
-            for i in 1..<series.count {
-                let prev = series[i - 1]
-                let curr = series[i]
-                guard curr.timestamp >= start24h else { continue }
-                let resetShifted: Bool = {
-                    guard let pReset = prev.resetAt, let cReset = curr.resetAt else { return false }
-                    return cReset.timeIntervalSince(pReset) > 600
-                }()
-                if resetShifted || curr.usedPercent + 1.0 < prev.usedPercent { continue }
-                let delta = max(0, curr.usedPercent - prev.usedPercent)
-                guard delta > 0 else { continue }
-                let idx = Int(curr.timestamp.timeIntervalSince(start24h) / 3600.0)
-                if (0..<24).contains(idx) {
-                    hourlyBurn[idx] += delta
+            for (previous, current) in zip(samples, samples.dropFirst()) where current.timestamp >= cutoff && current.timestamp <= now {
+                let interval = UsageInterval(previous, current)
+                guard interval.delta > 0 else { continue }
+                total += interval.seconds > 0
+                    ? interval.delta * interval.overlap(from: cutoff, to: now) / interval.seconds : interval.delta
+                guard let last = bucket(for: interval.end) else { continue }
+                guard interval.seconds > 0 else {
+                    burn[last] += interval.delta
+                    continue
+                }
+                guard let first = bucket(for: max(interval.start, start)) else { continue }
+                for index in first...last {
+                    let lower = start.addingTimeInterval(Double(index) * 3600)
+                    let overlap = interval.overlap(from: lower, to: lower.addingTimeInterval(3600))
+                    burn[index] += interval.delta * overlap / interval.seconds
                 }
             }
         }
-
-        let buckets = (0..<24).map { idx in
-            HourlyBurnBucket(
-                id: idx,
-                hourStart: start24h.addingTimeInterval(TimeInterval(idx) * 3600),
-                burnPercent: hourlyBurn[idx],
-                sampleCount: hourlyCounts[idx]
-            )
+        let buckets = (0..<24).map { index in
+            HourlyBurnBucket(id: index, hourStart: start.addingTimeInterval(Double(index) * 3600),
+                             burnPercent: burn[index], sampleCount: counts[index])
         }
-        let total = hourlyBurn.reduce(0, +)
-        let peak = hourlyBurn.max() ?? 0
-        return ProviderUsageSummary(
-            buckets: buckets,
-            totalBurn24h: total,
-            peakHourlyBurn: peak,
-            recentSampleCount: recentSampleCount
-        )
+        return ProviderUsageSummary(buckets: buckets, totalBurn24h: total,
+                                    peakHourlyBurn: burn.max() ?? 0, recentSampleCount: sampleCount)
     }
 
-    private func persist() {
-        if let data = try? JSONEncoder().encode(samples) {
-            defaults.set(data, forKey: key)
+    public func flush() { writer.flush() }
+
+    private func scheduleWrite() {
+        writer.schedule { [self] in
+            if let data = try? JSONEncoder().encode(series.values.flatMap { $0 }) {
+                defaults.set(data, forKey: key)
+            }
         }
     }
 }
