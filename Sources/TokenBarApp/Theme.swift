@@ -64,39 +64,6 @@ extension MenuBarDisplayStyle {
 }
 
 enum TokenBarPalette {
-    static func barColor(for window: QuotaWindow, provider: ProviderKind) -> Color {
-        if window.isLimitReached || window.remainingPercent < 15 {
-            return Color(nsColor: .systemRed)
-        }
-        if window.remainingPercent < 35 {
-            return Color(nsColor: .systemOrange)
-        }
-        switch provider {
-        case .chatgpt:
-            return Color(nsColor: .systemGreen)
-        case .antigravity:
-            return window.id.lowercased().hasPrefix("3p") ? Color(nsColor: .systemTeal) : Color(nsColor: .systemBlue)
-        case .geminiWeb:
-            return Color(nsColor: .systemIndigo)
-        case .geminiLocal:
-            return window.id == "flash" ? Color(nsColor: .systemCyan) : Color(nsColor: .systemBlue)
-        }
-    }
-
-    static func barNSColor(for remainingPercent: Double?, provider: ProviderKind) -> NSColor {
-        guard let remaining = remainingPercent else {
-            return NSColor.tertiaryLabelColor
-        }
-        if remaining < 15 { return .systemRed }
-        if remaining < 35 { return .systemOrange }
-        switch provider {
-        case .chatgpt: return .systemGreen
-        case .antigravity: return .systemBlue
-        case .geminiWeb: return .systemIndigo
-        case .geminiLocal: return .systemCyan
-        }
-    }
-
     static func relativeSyncText(from date: Date?, now: Date = .now) -> String {
         guard let date else { return "同步中" }
         let elapsed = Int(max(0, now.timeIntervalSince(date)))
@@ -135,14 +102,19 @@ struct BehindWindowBlurView: NSViewRepresentable {
 /// Intentionally has ZERO opaque black backing and ZERO heavy drop shadow.
 struct AppleLiquidGlassBackground: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var cornerRadius: CGFloat = 24
     var isEmphasized: Bool = false
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         ZStack {
-            BehindWindowBlurView(material: .popover, blendingMode: .behindWindow)
-                .clipShape(shape)
+            if reduceTransparency {
+                shape.fill(Color(nsColor: .windowBackgroundColor))
+            } else {
+                BehindWindowBlurView(material: .popover, blendingMode: .behindWindow)
+                    .clipShape(shape)
+            }
 
             // Whisper-light refractive glaze from top edge
             shape
@@ -180,6 +152,7 @@ struct AppleLiquidGlassBackground: View {
 }
 
 struct GlassSurfaceModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var cornerRadius: CGFloat = 14
     var isInteractive: Bool = false
 
@@ -187,7 +160,9 @@ struct GlassSurfaceModifier: ViewModifier {
         content
             .background {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(.regularMaterial)
+                    .fill(reduceTransparency
+                        ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor))
+                        : AnyShapeStyle(.regularMaterial))
                     .overlay {
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                             .fill(Color.primary.opacity(isInteractive ? 0.035 : 0.015))
@@ -210,7 +185,22 @@ struct GlassSurfaceModifier: ViewModifier {
     }
 }
 
+private struct GlassForeground: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    let tint: Color
+
+    func body(content: Content) -> some View {
+        let foreground = scheme == .light ? tint.mix(with: .black, by: 0.24) : tint
+        content.foregroundStyle(contrast == .increased ? Color.primary : foreground)
+    }
+}
+
 extension View {
+    func glassForeground(_ tint: Color) -> some View {
+        modifier(GlassForeground(tint: tint))
+    }
+
     func appleGlassCard(cornerRadius: CGFloat = 14, isInteractive: Bool = false) -> some View {
         modifier(GlassSurfaceModifier(cornerRadius: cornerRadius, isInteractive: isInteractive))
     }

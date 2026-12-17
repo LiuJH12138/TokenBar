@@ -8,6 +8,8 @@ enum PopoverSortMode: String, CaseIterable {
 }
 
 struct PopoverContentView: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let coordinator: QuotaCoordinator
     let onOpenWebLogin: () -> Void
     let onOpenSettings: (SettingsTab) -> Void
@@ -31,7 +33,13 @@ struct PopoverContentView: View {
             }
             .padding(12)
             .frame(width: 344)
-            .background(.ultraThinMaterial)
+            .background {
+                if reduceTransparency {
+                    Color(nsColor: .windowBackgroundColor)
+                } else {
+                    Rectangle().fill(.ultraThinMaterial)
+                }
+            }
         }
         .task {
             await coordinator.popoverDidOpen()
@@ -73,6 +81,7 @@ struct PopoverContentView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(coordinator.settings.showFloatingHUD ? Color.accentColor : .secondary)
+                .accessibilityLabel(coordinator.settings.showFloatingHUD ? "隐藏侧边悬浮胶囊" : "显示侧边悬浮胶囊")
                 .help(coordinator.settings.showFloatingHUD ? "隐藏侧边悬浮胶囊" : "显示侧边悬浮胶囊")
 
                 Button {
@@ -86,6 +95,7 @@ struct PopoverContentView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .keyboardShortcut("r", modifiers: .command)
+                .accessibilityLabel("刷新")
                 .help("刷新 (⌘R)")
 
                 Button {
@@ -99,6 +109,7 @@ struct PopoverContentView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .keyboardShortcut(",", modifiers: .command)
+                .accessibilityLabel("偏好设置")
                 .help("偏好设置 (⌘,)")
             }
         }
@@ -125,7 +136,7 @@ struct PopoverContentView: View {
             Spacer(minLength: 4)
 
             Button {
-                withAnimation(.easeOut(duration: 0.16)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                     dismissedResetEventID = event.id
                 }
             } label: {
@@ -134,6 +145,7 @@ struct PopoverContentView: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("关闭重置提醒")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -197,7 +209,7 @@ struct PopoverContentView: View {
                 }
             }
             .frame(maxHeight: 490)
-            .animation(.spring(response: 0.30, dampingFraction: 0.86), value: sortMode)
+            .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: sortMode)
         }
     }
 
@@ -205,7 +217,7 @@ struct PopoverContentView: View {
         HStack(spacing: 8) {
             Text(TokenBarPalette.relativeSyncText(from: coordinator.lastUpdatedAt, now: now))
                 .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
+                .glassForeground(.secondary)
 
             Spacer()
 

@@ -15,27 +15,47 @@ final class FloatingHUDState {
     }
 }
 
+/// Shared with AppKit so a row's center stays aligned when providers change.
+enum HUDLayout {
+    static let rowHeight: CGFloat = 40
+    static let spacing: CGFloat = 8
+    static let innerPadding: CGFloat = 9
+    static let outerPadding: CGFloat = 6
+    static let horizontalInset: CGFloat = 8
+    static let collapsedWidth: CGFloat = 52
+    static let expandedWidth: CGFloat = 104
+    static let panelWidth = expandedWidth + horizontalInset * 2
+
+    static func height(rows: Int) -> CGFloat {
+        let count = max(1, rows)
+        return CGFloat(count) * rowHeight + CGFloat(count - 1) * spacing + 2 * (innerPadding + outerPadding)
+    }
+
+    static func rowCenter(fromTop index: Int) -> CGFloat {
+        innerPadding + outerPadding + rowHeight / 2 + CGFloat(index) * (rowHeight + spacing)
+    }
+}
+
 struct FloatingHUDView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var dragActive = false
+
     let coordinator: QuotaCoordinator
     let hudState: FloatingHUDState
     let onHoverCapsule: (Bool) -> Void
-    let onSelectProvider: (ProviderKind, Int, Int) -> Void
+    let onSelectProvider: (ProviderKind) -> Void
     let onDragChanged: (CGPoint) -> Void
-    let onDragEnded: (CGPoint) -> Void
+    let onDragEnded: (CGPoint?) -> Void
     let onRefreshAll: () -> Void
-    let onOpenSettings: () -> Void
+    let onOpenSettings: (SettingsTab) -> Void
     let onToggleEdge: () -> Void
     let onToggleAlwaysShowPercent: () -> Void
     let onHideHUD: () -> Void
 
-    private var providers: [ProviderKind] {
-        let enabled = ProviderKind.allCases.filter(coordinator.settings.enabledProviders.contains)
-        return enabled.isEmpty ? [.chatgpt] : enabled
-    }
-
     private var isExpanded: Bool {
-        hudState.isExpanded(alwaysShowPercent: coordinator.settings.hudAlwaysShowPercent)
+        !coordinator.settings.enabledProviders.isEmpty &&
+            hudState.isExpanded(alwaysShowPercent: coordinator.settings.hudAlwaysShowPercent)
     }
 
     private var isRightDocked: Bool {
@@ -44,107 +64,110 @@ struct FloatingHUDView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            let now = context.date
-            let items = providers
-
+            let items = ProviderKind.allCases.filter(coordinator.settings.enabledProviders.contains)
             HStack(spacing: 0) {
                 if isRightDocked { Spacer(minLength: 0) }
 
-                VStack(spacing: 8) {
-                    ForEach(Array(items.enumerated()), id: \.element) { index, kind in
-                        hudRow(
-                            kind: kind,
-                            index: index,
-                            total: items.count,
-                            snapshot: coordinator.snapshots[kind],
-                            hasRecentReset: hasRecentReset(for: kind, now: now),
-                            now: now
-                        )
+                VStack(spacing: HUDLayout.spacing) {
+                    if items.isEmpty {
+                        settingsRing
+                    }
+                    ForEach(items) { kind in
+                        hudRow(kind: kind, snapshot: coordinator.snapshots[kind], now: context.date)
                     }
                 }
-                .padding(.vertical, 9)
+                .padding(.vertical, HUDLayout.innerPadding)
                 .padding(.horizontal, 6)
-                .frame(width: isExpanded ? 104 : 52)
+                .frame(width: isExpanded ? HUDLayout.expandedWidth : HUDLayout.collapsedWidth)
                 .background {
                     AppleLiquidGlassBackground(cornerRadius: 26, isEmphasized: hudState.isHovered || hudState.isDragging)
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                .onHover { hovering in
-                    onHoverCapsule(hovering)
-                }
+                .onHover(perform: onHoverCapsule)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 6, coordinateSpace: .global)
-                        .onChanged { _ in
-                            onDragChanged(NSEvent.mouseLocation)
-                        }
-                        .onEnded { _ in
-                            onDragEnded(NSEvent.mouseLocation)
-                        }
+                        .updating($dragActive) { _, active, _ in active = true }
+                        .onChanged { _ in onDragChanged(NSEvent.mouseLocation) }
+                        .onEnded { _ in onDragEnded(NSEvent.mouseLocation) }
                 )
+                .onChange(of: dragActive) { _, active in
+                    // GestureState also resets when the system cancels without calling onEnded.
+                    if !active { onDragEnded(nil) }
+                }
                 .contextMenu {
-                    Button("立即刷新") { onRefreshAll() }
+                    Button("立即刷新", action: onRefreshAll).disabled(items.isEmpty)
                     Divider()
-                    Button(coordinator.settings.hudAlwaysShowPercent ? "仅悬停显示数字" : "常驻显示数字") {
-                        onToggleAlwaysShowPercent()
-                    }
-                    Button(isRightDocked ? "停靠左侧" : "停靠右侧") {
-                        onToggleEdge()
-                    }
+                    Button(coordinator.settings.hudAlwaysShowPercent ? "仅悬停显示数字" : "常驻显示数字",
+                           action: onToggleAlwaysShowPercent)
+                        .disabled(items.isEmpty)
+                    Button(isRightDocked ? "停靠左侧" : "停靠右侧", action: onToggleEdge)
                     Divider()
-                    Button("偏好设置…") { onOpenSettings() }
-                    Button("隐藏悬浮条") { onHideHUD() }
+                    Button("偏好设置…") { onOpenSettings(.general) }
+                    Button(coordinator.settings.showMenuBarExtra ? "隐藏悬浮条" : "隐藏悬浮条并显示菜单栏", action: onHideHUD)
                     Button("退出 TokenBar") { NSApp.terminate(nil) }
                 }
-                .animation(.spring(response: 0.28, dampingFraction: 0.82), value: isExpanded)
+                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: isExpanded)
 
                 if !isRightDocked { Spacer(minLength: 0) }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, HUDLayout.horizontalInset)
+            .padding(.vertical, HUDLayout.outerPadding)
         }
     }
 
-    @ViewBuilder
-    private func hudRow(
-        kind: ProviderKind,
-        index: Int,
-        total: Int,
-        snapshot: ProviderSnapshot?,
-        hasRecentReset: Bool,
-        now: Date
-    ) -> some View {
+    private var settingsRing: some View {
+        Button {
+            if !hudState.isDragging && !dragActive { onOpenSettings(.providers) }
+        } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 32, height: 32)
+                .overlay(Circle().stroke(Color.primary.opacity(0.25), lineWidth: 2.3))
+                .frame(width: HUDLayout.rowHeight, height: HUDLayout.rowHeight)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("订阅源设置")
+        .accessibilityValue("未启用订阅")
+        .help("未启用订阅，点击打开订阅源设置")
+    }
+
+    private func hudRow(kind: ProviderKind, snapshot: ProviderSnapshot?, now: Date) -> some View {
         let isRowHovered = hudState.hoveredProvider == kind
         let isSelected = hudState.selectedProvider == kind
+        let quota = QuotaPresentation(snapshot: snapshot)
+        let recentReset = coordinator.recentResetEvents.contains {
+            $0.provider == kind && now.timeIntervalSince($0.detectedAt) < 1800
+        }
+        let summary = summaryText(for: quota, snapshot: snapshot, now: now)
 
-        Button {
-            if !hudState.isDragging {
-                onSelectProvider(kind, index, total)
-            }
+        return Button {
+            if !hudState.isDragging && !dragActive { onSelectProvider(kind) }
         } label: {
             HStack(spacing: isExpanded ? 6 : 0) {
                 if isRightDocked && isExpanded {
-                    percentLabel(for: kind, snapshot: snapshot)
+                    percentLabel(for: kind, quota: quota)
                         .frame(width: 44, alignment: .trailing)
                         .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .trailing)))
                 }
 
                 QuotaRingView(
                     provider: kind,
-                    snapshot: snapshot,
+                    quota: quota,
                     isSelected: isSelected,
                     isHovered: isRowHovered,
-                    hasRecentReset: hasRecentReset,
+                    hasRecentReset: recentReset,
                     diameter: 32
                 )
 
                 if !isRightDocked && isExpanded {
-                    percentLabel(for: kind, snapshot: snapshot)
+                    percentLabel(for: kind, quota: quota)
                         .frame(width: 44, alignment: .leading)
                         .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
                 }
             }
-            .padding(.vertical, 1)
-            .padding(.horizontal, 1)
+            .padding(1)
             .background {
                 if isSelected || isRowHovered {
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -154,6 +177,12 @@ struct FloatingHUDView: View {
             .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(kind.displayName)
+        .accessibilityValue(recentReset ? "\(summary)，最近已重置" : summary)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityHint(isSelected ? "关闭额度详情" : "打开额度详情")
         .onHover { hovering in
             if hovering {
                 hudState.hoveredProvider = kind
@@ -161,62 +190,29 @@ struct FloatingHUDView: View {
                 hudState.hoveredProvider = nil
             }
         }
-        .help(tooltipText(for: kind, snapshot: snapshot, now: now))
+        .help("\(kind.displayName) · \(summary)")
     }
 
-    private func percentLabel(for kind: ProviderKind, snapshot: ProviderSnapshot?) -> some View {
-        let text: String
-        let color: Color
-
-        if let snapshot {
-            switch snapshot.status {
-            case .connected:
-                if let pct = snapshot.headlineRemainingPercent {
-                    text = "\(Int(pct.rounded()))%"
-                    if pct < 15 {
-                        color = Color(nsColor: .systemRed)
-                    } else if pct < 35 {
-                        color = Color(nsColor: .systemOrange)
-                    } else {
-                        color = kind.adaptiveRingColor(for: colorScheme)
-                    }
-                } else {
-                    text = "OK"
-                    color = kind.adaptiveRingColor(for: colorScheme)
-                }
-            case .needsAuth:
-                text = "登录"
-                color = Color(nsColor: .systemOrange)
-            case .degraded:
-                text = "受限"
-                color = Color(nsColor: .systemOrange)
-            case .error:
-                text = "!"
-                color = Color(nsColor: .systemRed)
-            }
-        } else {
-            text = coordinator.isRefreshing ? "…" : "--"
-            color = .secondary
+    private func percentLabel(for kind: ProviderKind, quota: QuotaPresentation) -> some View {
+        let text = switch quota.status {
+        case .connected: quota.percentText
+        case .needsAuth: "登录"
+        case .degraded: "受限"
+        case .error: "!"
+        case nil: coordinator.isRefreshing ? "…" : "—"
         }
-
         return Text(text)
             .font(.system(size: 13, weight: .semibold, design: .monospaced))
             .monospacedDigit()
-            .foregroundStyle(color)
+            .glassForeground(quota.tint(for: kind, scheme: colorScheme))
             .lineLimit(1)
     }
 
-    private func hasRecentReset(for kind: ProviderKind, now: Date) -> Bool {
-        coordinator.recentResetEvents.contains {
-            $0.provider == kind && now.timeIntervalSince($0.detectedAt) < 1800
+    private func summaryText(for quota: QuotaPresentation, snapshot: ProviderSnapshot?, now: Date) -> String {
+        if let window = quota.window {
+            return "\(quota.summary)，\(window.formattedCountdown(now: now))"
         }
-    }
-
-    private func tooltipText(for kind: ProviderKind, snapshot: ProviderSnapshot?, now: Date) -> String {
-        guard let snapshot else { return kind.displayName }
-        if snapshot.status == .connected, let primary = snapshot.primaryWindow {
-            return "\(kind.displayName) · \(Int(primary.remainingPercent.rounded()))% · \(primary.formattedCompactCountdown(now: now))"
-        }
-        return "\(kind.displayName) · \(snapshot.statusMessage ?? "")"
+        if let message = snapshot?.statusMessage, !message.isEmpty { return message }
+        return snapshot == nil && coordinator.isRefreshing ? "同步中" : quota.summary
     }
 }

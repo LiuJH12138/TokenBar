@@ -3,6 +3,7 @@ import SwiftUI
 import TokenBarCore
 
 struct ProviderCardView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let coordinator: QuotaCoordinator
     let snapshot: ProviderSnapshot
     let now: Date
@@ -21,7 +22,16 @@ struct ProviderCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            headerRow
+            Button {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+                    onToggleExpand()
+                }
+            } label: {
+                headerRow.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isExpanded ? "已展开" : "已折叠")
+            .accessibilityHint(isExpanded ? "收起详情" : "展开详情")
 
             switch snapshot.status {
             case .connected:
@@ -52,13 +62,8 @@ struct ProviderCardView: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                 isHovered = hovering
-            }
-        }
-        .onTapGesture {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                onToggleExpand()
             }
         }
     }
@@ -77,7 +82,7 @@ struct ProviderCardView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
 
-                if let plan = compactPlan {
+                if let plan = snapshot.compactPlanTitle {
                     Text(plan)
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.tertiary)
@@ -90,19 +95,12 @@ struct ProviderCardView: View {
             attentionBadge
 
             Image(systemName: "chevron.down")
+                .accessibilityHidden(true)
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(.tertiary)
                 .rotationEffect(.degrees(isExpanded ? 180 : 0))
                 .opacity(isHovered || isExpanded ? 0.85 : 0.35)
         }
-    }
-
-    private var compactPlan: String? {
-        guard let plan = snapshot.planTitle, !plan.isEmpty else { return nil }
-        let clean = plan
-            .replacingOccurrences(of: "ChatGPT ", with: "")
-            .replacingOccurrences(of: "反重力 · ", with: "")
-        return clean.isEmpty ? nil : clean
     }
 
     /// Only surface a status pill when action or urgency actually exists — silence means healthy.
@@ -142,6 +140,7 @@ struct ProviderCardView: View {
     private var windowsList: some View {
         VStack(alignment: .leading, spacing: 7) {
             ForEach(snapshot.windows) { window in
+                let quota = QuotaPresentation(window)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(window.label)
@@ -151,21 +150,25 @@ struct ProviderCardView: View {
 
                         Spacer(minLength: 4)
 
-                        Text("\(Int(window.remainingPercent.rounded()))%")
+                        Text(quota.percentText)
                             .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                             .monospacedDigit()
-                            .foregroundStyle(.primary)
+                            .glassForeground(quota.isDepleted ? Color(nsColor: .systemRed) : .primary)
 
                         Text(window.formattedCompactCountdown(now: now))
                             .font(.system(size: 10.5, design: .monospaced))
                             .monospacedDigit()
-                            .foregroundStyle(.tertiary)
+                            .glassForeground(.secondary)
                             .frame(minWidth: 44, alignment: .trailing)
                             .lineLimit(1)
                     }
 
                     QuotaProgressBar(window: window, provider: snapshot.provider, now: now)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isStaticText)
+                .accessibilityLabel(window.label)
+                .accessibilityValue("\(quota.summary)，\(window.formattedCountdown(now: now))")
             }
         }
     }
@@ -208,7 +211,7 @@ struct ProviderCardView: View {
 
     private var expandedDetailsView: some View {
         let primaryRate = snapshot.primaryWindow.flatMap {
-            coordinator.burnMetrics(for: snapshot.provider, window: $0, now: now).formattedBurnRate
+            $0.isDepleted ? nil : coordinator.burnMetrics(for: snapshot.provider, window: $0, now: now).formattedBurnRate
         }
         return VStack(alignment: .leading, spacing: 6) {
             Divider().opacity(0.45)
@@ -230,7 +233,7 @@ struct ProviderCardView: View {
             }
 
             if !snapshot.modelStatuses.isEmpty {
-                FlowChipRow(models: Array(snapshot.modelStatuses.prefix(6)))
+                ModelChipRow(models: snapshot.modelStatuses.prefix(6))
                     .padding(.top, 1)
             }
 
@@ -241,6 +244,7 @@ struct ProviderCardView: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
+                .accessibilityLabel("刷新")
                 .help("刷新")
 
                 Spacer()
@@ -252,6 +256,7 @@ struct ProviderCardView: View {
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(snapshot.provider.accentColor)
+                    .accessibilityLabel("打开网页用量页")
                     .help("打开网页用量页")
                 } else if let url = snapshot.provider.usagePortalURL {
                     Button { NSWorkspace.shared.open(url) } label: {
@@ -260,6 +265,7 @@ struct ProviderCardView: View {
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(snapshot.provider.accentColor)
+                    .accessibilityLabel("打开官网")
                     .help("打开官网")
                 }
             }
@@ -278,30 +284,6 @@ struct ProviderCardView: View {
                 .foregroundStyle(.primary.opacity(0.84))
                 .lineLimit(1)
                 .truncationMode(.middle)
-        }
-    }
-}
-
-private struct FlowChipRow: View {
-    let models: [ModelAvailability]
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
-                ForEach(models) { item in
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(item.available ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))
-                            .frame(width: 4.5, height: 4.5)
-                        Text(item.modelName)
-                            .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundStyle(.primary.opacity(0.75))
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.055), in: Capsule())
-                }
-            }
         }
     }
 }
