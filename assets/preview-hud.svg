@@ -1,357 +1,323 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="960" height="520" viewBox="0 0 960 520" style="max-width: 100%; height: auto"
+     role="img" aria-labelledby="title description" lang="zh-CN">
+  <title id="title">TokenBar · v1.1 悬浮胶囊与 Hero 详情卡设计预览</title>
+  <desc id="description">左侧依次为 ChatGPT、Antigravity 和 Gemini 网页版。选中的 ChatGPT 还剩 82%，3 小时后重置。两条进度条分别显示 5 小时和 7 天的余量，白色竖线标记周期剩余时间。下方是过去 24 小时的消耗，16 点消耗了 8.4%。</desc>
   <defs>
-    <!-- Soft macOS Sequoia / Tahoe inspired mesh backdrop -->
-    <linearGradient id="canvasBg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0d1633"/>
-      <stop offset="45%" stop-color="#172356"/>
-      <stop offset="100%" stop-color="#221c4a"/>
-    </linearGradient>
-    <radialGradient id="orb1" cx="0.18" cy="0.24" r="0.48">
-      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.34"/>
-      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="orb2" cx="0.78" cy="0.78" r="0.52">
-      <stop offset="0%" stop-color="#a855f7" stop-opacity="0.36"/>
-      <stop offset="100%" stop-color="#a855f7" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="orb3" cx="0.55" cy="0.20" r="0.40">
-      <stop offset="0%" stop-color="#34d399" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#34d399" stop-opacity="0"/>
-    </radialGradient>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .mono { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    </style>
 
-    <!-- Apple Liquid Glass surface fills & specular rims -->
-    <linearGradient id="glassFill" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"/>
-      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.08"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.05"/>
-    </linearGradient>
-    <linearGradient id="glassRim" x1="0" y1="0" x2="0.8" y2="1">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.48"/>
-      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.26"/>
-    </linearGradient>
-
-    <!-- Brand gradients -->
-    <linearGradient id="agyGrad" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0%" stop-color="#57d1ff"/>
-      <stop offset="52%" stop-color="#708fff"/>
-      <stop offset="100%" stop-color="#bd6bfa"/>
-    </linearGradient>
-    <linearGradient id="gemGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#73adff"/>
-      <stop offset="55%" stop-color="#8f7aff"/>
-      <stop offset="100%" stop-color="#db7ad1"/>
-    </linearGradient>
-    <linearGradient id="gptGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#40e69e"/>
-      <stop offset="100%" stop-color="#14b87a"/>
-    </linearGradient>
-
-    <clipPath id="frameClip">
-      <rect x="0" y="0" width="960" height="440" rx="22"/>
+    <!-- The same landscape is diffused under both sheets of glass. -->
+    <clipPath id="canvas"><rect width="960" height="520" rx="22"/></clipPath>
+    <clipPath id="surfaces">
+      <rect x="24" y="152" width="146" height="216" rx="38"/>
+      <rect x="190" y="26" width="600" height="468" rx="30"/>
     </clipPath>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2=".54">
+      <stop stop-color="#092e40"/>
+      <stop offset=".43" stop-color="#091c3c"/>
+      <stop offset="1" stop-color="#1b2150"/>
+    </linearGradient>
+    <radialGradient id="lagoon" cx="0" cy=".53" r=".66">
+      <stop stop-color="#37d5be"/>
+      <stop offset=".36" stop-color="#0f928e"/>
+      <stop offset=".72" stop-color="#105971" stop-opacity=".56"/>
+      <stop offset="1" stop-color="#0a3755" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="dusk" cx=".89" cy=".1" r=".49">
+      <stop stop-color="#e0cbfb"/>
+      <stop offset=".32" stop-color="#837cde"/>
+      <stop offset=".7" stop-color="#343494" stop-opacity=".73"/>
+      <stop offset="1" stop-color="#182366" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mist" gradientUnits="userSpaceOnUse" x1="81" y1="61" x2="154" y2="352">
+      <stop stop-color="#093248" stop-opacity="0"/>
+      <stop offset=".44" stop-color="#42f6d6" stop-opacity=".52"/>
+      <stop offset="1" stop-color="#157899" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="slope" gradientUnits="userSpaceOnUse" x1="80" y1="234" x2="251" y2="502">
+      <stop stop-color="#2fc6c2"/>
+      <stop offset=".24" stop-color="#187fa0"/>
+      <stop offset=".64" stop-color="#154977"/>
+      <stop offset="1" stop-color="#0a214a"/>
+    </linearGradient>
+    <linearGradient id="tide" gradientUnits="userSpaceOnUse" x1="750" y1="171" x2="965" y2="363">
+      <stop stop-color="#7ebdff"/>
+      <stop offset=".33" stop-color="#547bfc"/>
+      <stop offset=".62" stop-color="#253dba"/>
+      <stop offset="1" stop-color="#162161"/>
+    </linearGradient>
+    <linearGradient id="crest" gradientUnits="userSpaceOnUse" x1="647" y1="285" x2="927" y2="488">
+      <stop stop-color="#8de5ff"/>
+      <stop offset=".24" stop-color="#3685ee"/>
+      <stop offset=".57" stop-color="#104498"/>
+      <stop offset="1" stop-color="#081942"/>
+    </linearGradient>
+    <linearGradient id="deep" gradientUnits="userSpaceOnUse" x1="85" y1="331" x2="151" y2="545">
+      <stop stop-color="#115689"/>
+      <stop offset=".47" stop-color="#0e3365"/>
+      <stop offset="1" stop-color="#071331"/>
+    </linearGradient>
+    <linearGradient id="shore" gradientUnits="userSpaceOnUse" x1="793" y1="396" x2="893" y2="558">
+      <stop stop-color="#2c80d2"/>
+      <stop offset=".29" stop-color="#154f9b"/>
+      <stop offset="1" stop-color="#071739"/>
+    </linearGradient>
+    <linearGradient id="depth" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#081636" stop-opacity="0"/>
+      <stop offset="1" stop-color="#060f27" stop-opacity=".69"/>
+    </linearGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+    <filter id="frost" x="-15%" y="-25%" width="130%" height="150%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="25"/>
+    </filter>
+    <filter id="bloom" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+    <g id="desktop">
+      <rect x="-80" y="-80" width="1120" height="680" fill="url(#night)"/>
+      <rect x="-80" y="-80" width="1120" height="680" fill="url(#lagoon)"/>
+      <rect x="-80" y="-80" width="1120" height="680" fill="url(#dusk)"/>
+      <path d="M-60 158C110 132 187-3 348-56L676-56C349 16 307 229-60 342Z" fill="url(#mist)" filter="url(#soft)"/>
+      <path d="M-70 287C265 236 206 35 594-56H694C354 55 322 315-70 373Z" fill="#57e6e3" opacity=".24" filter="url(#soft)"/>
+      <path d="M-80 318C221 251 240 80 628 42C436 151 413 411 231 600H-80Z" fill="url(#slope)"/>
+      <path d="M-80 318C221 251 240 80 628 42" fill="none" stroke="#adfff3" stroke-opacity=".48" stroke-width="1.4"/>
+      <path d="M-80 438C191 326 274 321 526 77C379 300 441 474 303 600H-80Z" fill="url(#deep)"/>
+      <path d="M493 540C641 279 828 263 996-62" fill="none" stroke="#e4dfff" stroke-width="32" stroke-opacity=".33" filter="url(#soft)"/>
+      <path d="M364 586C469 306 795 361 1006-80H1040V600Z" fill="url(#tide)"/>
+      <path d="M364 586C469 306 795 361 1006-80" fill="none" stroke="#e4edff" stroke-width="2" stroke-opacity=".48"/>
+      <path d="M537 571C585 386 866 358 1007 139" fill="none" stroke="#84dfff" stroke-opacity=".58" stroke-width="32" filter="url(#soft)"/>
+      <path d="M442 590C592 371 867 357 1010 127L1040 600Z" fill="url(#crest)"/>
+      <path d="M442 590C592 371 867 357 1010 127" fill="none" stroke="#b6ecff" stroke-width="1.5" stroke-opacity=".53"/>
+      <path d="M602 574C732 423 960 468 1035 269" fill="none" stroke="#4886ed" stroke-opacity=".48" stroke-width="19" filter="url(#soft)"/>
+      <path d="M602 574C732 423 960 468 1035 269L1040 600Z" fill="url(#shore)"/>
+      <rect x="-80" y="371" width="1120" height="229" fill="url(#depth)"/>
+    </g>
+
+    <!-- Specular rims, tinted glass and the app's mint / blue accents. -->
+    <linearGradient id="glass" x1=".08" y1="0" x2=".78" y2="1">
+      <stop stop-color="#102337" stop-opacity=".72"/>
+      <stop offset=".46" stop-color="#10182b" stop-opacity=".77"/>
+      <stop offset="1" stop-color="#101930" stop-opacity=".64"/>
+    </linearGradient>
+    <linearGradient id="glaze" x1="0" y1="0" x2=".24" y2="1">
+      <stop stop-color="white" stop-opacity=".14"/>
+      <stop offset=".33" stop-color="white" stop-opacity=".035"/>
+      <stop offset=".78" stop-color="white" stop-opacity=".015"/>
+      <stop offset="1" stop-color="#bbdfff" stop-opacity=".07"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2=".85" y2="1">
+      <stop stop-color="#fff" stop-opacity=".87"/>
+      <stop offset=".19" stop-color="#d2f9ff" stop-opacity=".36"/>
+      <stop offset=".5" stop-color="#bed9ff" stop-opacity=".13"/>
+      <stop offset=".84" stop-color="#d2ddff" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".53"/>
+    </linearGradient>
+    <radialGradient id="glint" cx="0" cy="0" r=".98">
+      <stop stop-color="#fff" stop-opacity=".82"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mint" x1="0" y1=".85" x2=".95" y2="0">
+      <stop stop-color="#20d698"/>
+      <stop offset="1" stop-color="#8fffd4"/>
+    </linearGradient>
+    <linearGradient id="sky" x1=".05" y1="1" x2=".87" y2=".1">
+      <stop stop-color="#458aff"/>
+      <stop offset="1" stop-color="#8ce4ff"/>
+    </linearGradient>
+    <linearGradient id="iris" x1=".12" y1=".08" x2=".87" y2=".96">
+      <stop stop-color="#7acbff"/>
+      <stop offset=".5" stop-color="#a096ff"/>
+      <stop offset="1" stop-color="#e0a2ff"/>
+    </linearGradient>
+    <linearGradient id="columns" x1="0" y1="1" x2="0" y2="0">
+      <stop stop-color="#477bfa"/>
+      <stop offset="1" stop-color="#83d9fc"/>
+    </linearGradient>
+    <linearGradient id="recent" x1="0" y1="1" x2="0" y2="0">
+      <stop stop-color="#2599c9"/>
+      <stop offset="1" stop-color="#55e5bd"/>
+    </linearGradient>
+    <linearGradient id="selected" x1="0" y1="1" x2="0" y2="0">
+      <stop stop-color="#22c795"/>
+      <stop offset="1" stop-color="#9fffe0"/>
+    </linearGradient>
+    <linearGradient id="floatingLabel" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#51657f"/>
+      <stop offset="1" stop-color="#354762"/>
+    </linearGradient>
+
+    <!-- Six interlocking arcs, the Antigravity arch and the Gemini spark. -->
+    <path id="petal" d="M3.1-1.79V4.7A5.4 5.4 0 0 1-7.68 5.17" fill="none"/>
+    <g id="knot" stroke="#78ffd0" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+      <use xlink:href="#petal"/>
+      <use xlink:href="#petal" transform="rotate(60)"/>
+      <use xlink:href="#petal" transform="rotate(120)"/>
+      <use xlink:href="#petal" transform="rotate(180)"/>
+      <use xlink:href="#petal" transform="rotate(240)"/>
+      <use xlink:href="#petal" transform="rotate(300)"/>
+    </g>
+    <path id="arch" d="M-9 10C-6.5 0-3.5-10.5 0-10.5S6.5 0 9 10C8 10.75 6 10.5 4.5 9C2.75 3.5 1.5-1.5 0-1.5S-2.75 3.5-4.5 9C-6 10.5-8 10.75-9 10Z"/>
+    <path id="spark" d="M0-12Q1.7-1.7 12 0Q1.7 1.7 0 12Q-1.7 1.7-12 0Q-1.7-1.7 0-12Z"/>
+    <g id="track">
+      <circle r="20" fill="#cee9ff" fill-opacity=".055"/>
+      <circle r="22" fill="none" stroke="#f4faff" stroke-opacity=".17" stroke-width="3.2"/>
+    </g>
+    <g id="arcs" fill="none" stroke-linecap="round" stroke-width="3.4">
+      <circle cx="0" cy="0" r="22" stroke="url(#mint)" stroke-dasharray="113.35 138.23" transform="rotate(-90)"/>
+      <circle cx="0" cy="0" r="22" stroke="url(#sky)" stroke-dasharray="94 138.23" transform="translate(0 67) rotate(-90)"/>
+      <circle cx="0" cy="0" r="22" stroke="url(#iris)" transform="translate(0 134)"/>
+    </g>
+    <g id="timeMarker">
+      <rect x="-2.4" y="-9" width="4.8" height="18" rx="2.4" fill="#082136" opacity=".48"/>
+      <rect x="-1.35" y="-9" width="2.7" height="18" rx="1.35" fill="#fff"/>
+    </g>
+    <path id="arrow" d="M0 0H15M10-5L15 0L10 5" fill="none" stroke="#c6d5e7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
   </defs>
 
-  <g clip-path="url(#frameClip)">
-    <!-- Backdrop -->
-    <rect width="960" height="440" fill="url(#canvasBg)"/>
-    <rect width="960" height="440" fill="url(#orb1)"/>
-    <rect width="960" height="440" fill="url(#orb2)"/>
-    <rect width="960" height="440" fill="url(#orb3)"/>
-
-    <!-- Subtle decorative wave -->
-    <path d="M 0 360 Q 260 280 540 340 T 960 300 L 960 440 L 0 440 Z" fill="#ffffff" fill-opacity="0.035"/>
-
-    <!-- Top macOS Menu Bar Strip -->
-    <rect x="0" y="0" width="960" height="28" fill="#0b1022" fill-opacity="0.42"/>
-    <line x1="0" y1="28" x2="960" y2="28" stroke="#ffffff" stroke-opacity="0.09" stroke-width="0.75"/>
-    <text x="18" y="18" fill="#ffffff" fill-opacity="0.82" font-family="system-ui, -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.5" font-weight="600">TokenBar</text>
-    <text x="86" y="18" fill="#ffffff" fill-opacity="0.45" font-family="system-ui, -apple-system, BlinkMacSystemFont, sans-serif" font-size="11">Apple Liquid Glass HUD · macOS 15+</text>
-
-    <!-- Menu Bar live mini indicator on top-right -->
-    <g transform="translate(808, 7)">
-      <rect x="0" y="0" width="22" height="2.6" rx="1.3" fill="#ffffff" fill-opacity="0.22"/>
-      <rect x="0" y="0" width="20.6" height="2.6" rx="1.3" fill="#34d399"/>
-      <rect x="0" y="4.8" width="22" height="2.6" rx="1.3" fill="#ffffff" fill-opacity="0.22"/>
-      <rect x="0" y="4.8" width="15" height="2.6" rx="1.3" fill="#60a5fa"/>
-      <rect x="0" y="9.6" width="22" height="2.6" rx="1.3" fill="#ffffff" fill-opacity="0.22"/>
-      <rect x="0" y="9.6" width="22" height="2.6" rx="1.3" fill="#818cf8"/>
-      <text x="29" y="10.5" fill="#ffffff" fill-opacity="0.90" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">94·68·100</text>
+  <g clip-path="url(#canvas)">
+    <use xlink:href="#desktop"/>
+    <g fill="#040a1b" opacity=".53" filter="url(#soft)">
+      <rect x="25" y="164" width="146" height="216" rx="38"/>
+      <rect x="190" y="40" width="600" height="468" rx="30"/>
+    </g>
+    <g clip-path="url(#surfaces)">
+      <use xlink:href="#desktop" filter="url(#frost)"/>
+      <rect width="960" height="520" fill="url(#glass)"/>
+      <rect width="960" height="520" fill="url(#glaze)"/>
     </g>
 
-    <!-- ===================================================== -->
-    <!-- STAGE 1: Resting Liquid Glass Ring Pill (Left)        -->
-    <!-- ===================================================== -->
-    <g transform="translate(52, 92)">
-      <text x="28" y="-14" text-anchor="middle" fill="#ffffff" fill-opacity="0.58" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="500">① 静息圆环</text>
-
-      <!-- Capsule -->
-      <rect x="0" y="0" width="56" height="172" rx="28" fill="url(#glassFill)" stroke="url(#glassRim)" stroke-width="1"/>
-
-      <!-- Ring 1: ChatGPT 94% -->
-      <g transform="translate(28, 34)">
-        <circle r="16" fill="#ffffff" fill-opacity="0.06" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2.5"/>
-        <circle r="16" fill="none" stroke="#34d399" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="94.5 100.5" transform="rotate(-90)"/>
-        <!-- ChatGPT knot glyph -->
-        <circle r="5.5" fill="none" stroke="url(#gptGrad)" stroke-width="1.4" stroke-dasharray="6 2.6"/>
-        <circle r="2.2" fill="none" stroke="url(#gptGrad)" stroke-width="1.2"/>
+    <!-- Expanded HUD, docked to the left. -->
+    <g transform="translate(24 152)">
+      <rect width="146" height="216" rx="38" fill="url(#glaze)" stroke="url(#rim)" stroke-width="1.1"/>
+      <path d="M1.1 60V38A36.9 36.9 0 0 1 38 1.1H94" fill="none" stroke="url(#glint)"/>
+      <rect x="9" y="11" width="128" height="60" rx="30" fill="#d6fff3" fill-opacity=".11" stroke="#d6fff3" stroke-opacity=".12"/>
+      <rect x="5" y="27" width="6" height="28" rx="3" fill="#52ffc1" opacity=".36" filter="url(#bloom)"/>
+      <rect x="5" y="27" width="2.5" height="28" rx="1.25" fill="#86ffcf"/>
+      <g transform="translate(43 41)">
+        <use xlink:href="#track"/>
+        <use xlink:href="#track" y="67"/>
+        <use xlink:href="#track" y="134"/>
+        <use xlink:href="#arcs" opacity=".65" filter="url(#bloom)"/>
+        <use xlink:href="#arcs"/>
+        <use xlink:href="#knot" transform="scale(1.04)"/>
+        <use xlink:href="#arch" y="67" fill="url(#sky)"/>
+        <use xlink:href="#spark" y="134" fill="url(#iris)"/>
       </g>
-
-      <!-- Ring 2: Antigravity 68% -->
-      <g transform="translate(28, 86)">
-        <circle r="16" fill="#ffffff" fill-opacity="0.06" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2.5"/>
-        <circle r="16" fill="none" stroke="#60a5fa" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="68.3 100.5" transform="rotate(-90)"/>
-        <!-- Antigravity arch -->
-        <path d="M -6.5 6.5 C -4.5 -1 -2.5 -7.5 0 -7.5 C 2.5 -7.5 4.5 -1 6.5 6.5 C 5 7 3.8 6.8 3.2 5.6 C 2 2 1 -1.2 0 -1.2 C -1 -1.2 -2 2 -3.2 5.6 C -3.8 6.8 -5 7 -6.5 6.5 Z" fill="url(#agyGrad)"/>
-      </g>
-
-      <!-- Ring 3: Gemini Web 100% -->
-      <g transform="translate(28, 138)">
-        <circle r="16" fill="#ffffff" fill-opacity="0.06" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2.5"/>
-        <circle r="16" fill="none" stroke="#8b85ff" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="100.5 100.5" transform="rotate(-90)"/>
-        <!-- Gemini 4-point star -->
-        <path d="M 0 -7.5 Q 1.2 -1.2 7.5 0 Q 1.2 1.2 0 7.5 Q -1.2 1.2 -7.5 0 Q -1.2 -1.2 0 -7.5 Z" fill="url(#gemGrad)"/>
+      <g font-size="18" font-weight="600" text-anchor="end">
+        <text class="mono" x="124" y="47.5" fill="#8dffd4">82%</text>
+        <text class="mono" x="124" y="114.5" fill="#94d8ff">68%</text>
+        <text class="mono" x="124" y="181.5" fill="#c6bcff">100%</text>
       </g>
     </g>
 
-    <!-- Connector Arrow 1 -> 2 -->
-    <g transform="translate(132, 174)" opacity="0.48">
-      <line x1="0" y1="0" x2="36" y2="0" stroke="#ffffff" stroke-width="1.2" stroke-dasharray="3 3"/>
-      <path d="M 32 -4 L 38 0 L 32 4" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-      <text x="18" y="-10" text-anchor="middle" fill="#ffffff" font-family="system-ui, -apple-system, sans-serif" font-size="9.5">悬停</text>
-    </g>
+    <!-- Inspector, in burn-rate mode. -->
+    <g transform="translate(190 26)" fill="#f7fbff">
+      <rect width="600" height="468" rx="30" fill="none" stroke="url(#rim)" stroke-width="1.1"/>
+      <path d="M1.1 81V30A28.9 28.9 0 0 1 30 1.1H154" fill="none" stroke="url(#glint)" stroke-opacity=".64"/>
+      <rect x="28" y="22" width="38" height="38" rx="12" fill="#31edae" fill-opacity=".13" stroke="#9affd7" stroke-opacity=".24"/>
+      <use xlink:href="#knot" transform="translate(47 41) scale(1.06)"/>
+      <text x="78" y="48" font-size="21" font-weight="600" letter-spacing="-.5">ChatGPT</text>
+      <rect x="180" y="29" width="46" height="24" rx="12" fill="#d3fff1" fill-opacity=".1" stroke="#e0fff5" stroke-opacity=".19"/>
+      <text x="203" y="46" text-anchor="middle" font-size="14" font-weight="600" fill="#cef9ec">Pro</text>
 
-    <!-- ===================================================== -->
-    <!-- STAGE 2: Hover-Expanded Glass Pill (Middle-Left)      -->
-    <!-- ===================================================== -->
-    <g transform="translate(194, 92)">
-      <text x="58" y="-14" text-anchor="middle" fill="#ffffff" fill-opacity="0.58" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="500">② 悬停展开数字</text>
-
-      <!-- Expanded Capsule -->
-      <rect x="0" y="0" width="116" height="172" rx="28" fill="url(#glassFill)" stroke="url(#glassRim)" stroke-width="1"/>
-
-      <!-- Row 1: ChatGPT -->
-      <g transform="translate(28, 34)">
-        <circle r="16" fill="#ffffff" fill-opacity="0.06" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2.5"/>
-        <circle r="16" fill="none" stroke="#34d399" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="94.5 100.5" transform="rotate(-90)"/>
-        <circle r="5.5" fill="none" stroke="url(#gptGrad)" stroke-width="1.4" stroke-dasharray="6 2.6"/>
-        <circle r="2.2" fill="none" stroke="url(#gptGrad)" stroke-width="1.2"/>
-        <text x="27" y="4.5" fill="#34d399" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="600">94%</text>
+      <g transform="translate(452 23)">
+        <rect width="120" height="36" rx="18" fill="#091424" fill-opacity=".44" stroke="#c3dcff" stroke-opacity=".16"/>
+        <text x="24" y="24" text-anchor="middle" font-size="17" font-weight="600" fill="#c8d5e8">%</text>
+        <rect x="47" y="3" width="70" height="30" rx="15" fill="white" fill-opacity=".17" stroke="white" stroke-opacity=".22"/>
+        <path d="M65 9C66 13 62 14 62 17C60.5 16.4 60 15.2 60 14C56.5 18 58 25 64.5 25C71.6 25 74 15.5 65 9Z"
+              fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="78" y="23" font-size="14" font-weight="600">速率</text>
       </g>
 
-      <!-- Row 2: Antigravity (Selected highlight) -->
-      <rect x="7" y="64" width="102" height="44" rx="22" fill="#ffffff" fill-opacity="0.12"/>
-      <g transform="translate(28, 86)">
-        <circle r="18" fill="#60a5fa" fill-opacity="0.14"/>
-        <circle r="16" fill="#ffffff" fill-opacity="0.07" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2.6"/>
-        <circle r="16" fill="none" stroke="#60a5fa" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="68.3 100.5" transform="rotate(-90)"/>
-        <path d="M -6.5 6.5 C -4.5 -1 -2.5 -7.5 0 -7.5 C 2.5 -7.5 4.5 -1 6.5 6.5 C 5 7 3.8 6.8 3.2 5.6 C 2 2 1 -1.2 0 -1.2 C -1 -1.2 -2 2 -3.2 5.6 C -3.8 6.8 -5 7 -6.5 6.5 Z" fill="url(#agyGrad)"/>
-        <text x="27" y="4.5" fill="#60a5fa" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="600">68%</text>
+      <text x="25" y="128" font-size="68" font-weight="600" letter-spacing="-3" fill="#f7fffc">82<tspan font-size="43" dx="3" letter-spacing="-1">%</tspan></text>
+      <text x="169" y="101" font-size="16" font-weight="600" fill="#a0ffda">剩余额度</text>
+      <g transform="translate(176 120)" fill="none" stroke="#c6d9e4" stroke-width="1.45" stroke-linecap="round">
+        <circle r="6.8"/>
+        <path d="M0-3.8V0L3 1.7"/>
+      </g>
+      <text x="190" y="125" font-size="14.5" font-weight="500" fill="#d4e4ef">3h 后重置</text>
+
+      <!-- 82% and 94% available. White markers indicate 3/5 h and 57/168 h left. -->
+      <g font-size="16" font-weight="500">
+        <text x="28" y="165">5 小时窗口</text>
+        <text x="28" y="219">7 天配额</text>
+      </g>
+      <g font-size="15.5" font-weight="600" text-anchor="end">
+        <text class="mono" x="482" y="165" fill="#81f6c8">9.0%/h</text>
+        <text class="mono" x="482" y="219" fill="#81f6c8">0.3%/h</text>
+        <use xlink:href="#arrow" x="501" y="159"/>
+        <use xlink:href="#arrow" x="501" y="213"/>
+        <text class="mono" x="572" y="165">55%</text>
+        <text class="mono" x="572" y="219">77%</text>
+      </g>
+      <g fill="#d7e6ff" fill-opacity=".15">
+        <rect x="28" y="178" width="544" height="9" rx="4.5"/>
+        <rect x="28" y="232" width="544" height="9" rx="4.5"/>
+      </g>
+      <rect x="28" y="178" width="446.08" height="9" rx="4.5" fill="url(#mint)"/>
+      <rect x="28" y="232" width="511.36" height="9" rx="4.5" fill="url(#sky)"/>
+      <use xlink:href="#timeMarker" x="354.4" y="182.5"/>
+      <use xlink:href="#timeMarker" x="212.57" y="236.5"/>
+
+      <!-- One column per hour, beginning at midnight. -->
+      <text x="28" y="285" font-size="16" font-weight="600">24 小时消耗</text>
+      <path d="M28 311.5H572M28 347.5H572M28 383.5H572" fill="none" stroke="#e2ecff" stroke-opacity=".19"/>
+      <g id="hours" fill="url(#columns)">
+        <rect x="28"  y="375" width="15" height="8"  rx="3"/>
+        <rect x="51"  y="361" width="15" height="22" rx="3.5"/>
+        <rect x="74"  y="347" width="15" height="36" rx="3.5"/>
+        <rect x="97"  y="365" width="15" height="18" rx="3.5"/>
+        <rect x="120" y="376" width="15" height="7"  rx="3"/>
+        <rect x="143" y="380" width="15" height="3"  rx="1.5" fill="#62718b"/>
+        <rect x="166" y="380" width="15" height="3"  rx="1.5" fill="#62718b"/>
+        <rect x="189" y="372" width="15" height="11" rx="3.5"/>
+        <rect x="212" y="355" width="15" height="28" rx="3.5"/>
+        <rect x="235" y="338" width="15" height="45" rx="3.5"/>
+        <rect x="258" y="326" width="15" height="57" rx="3.5"/>
+        <rect x="281" y="345" width="15" height="38" rx="3.5"/>
+        <rect x="304" y="365" width="15" height="18" rx="3.5"/>
+        <rect x="327" y="374" width="15" height="9"  rx="3.5"/>
+        <rect x="350" y="359" width="15" height="24" rx="3.5"/>
+        <rect x="373" y="338" width="15" height="45" rx="3.5"/>
+        <rect x="396" y="322.5" width="15" height="60.5" rx="3.5" fill="url(#selected)"/>
+        <rect x="419" y="342" width="15" height="41" rx="3.5"/>
+        <rect x="442" y="365" width="15" height="18" rx="3.5"/>
+        <rect x="465" y="374" width="15" height="9"  rx="3.5"/>
+        <rect x="488" y="365" width="15" height="18" rx="3.5" fill="url(#recent)"/>
+        <rect x="511" y="344" width="15" height="39" rx="3.5" fill="url(#recent)"/>
+        <rect x="534" y="311" width="15" height="72" rx="3.5" fill="url(#recent)"/>
+        <rect x="557" y="325" width="15" height="58" rx="3.5" fill="url(#recent)"/>
+      </g>
+      <g transform="translate(403.5 281)">
+        <path d="M0 16V41.5" stroke="#99ffda" stroke-opacity=".65"/>
+        <rect x="-63" y="-15" width="126" height="31" rx="12" fill="url(#floatingLabel)" stroke="url(#rim)"/>
+        <text class="mono" x="-50" y="5.5" font-size="14" font-weight="500">16:00</text>
+        <text class="mono" x="50" y="5.5" font-size="14" font-weight="600" text-anchor="end" fill="#a0ffdb">−8.4%</text>
+      </g>
+      <g fill="#c0cde2" font-size="13" font-weight="500">
+        <text x="28" y="403">00:00</text>
+        <text x="173.5" y="403" text-anchor="middle">06:00</text>
+        <text x="311.5" y="403" text-anchor="middle">12:00</text>
+        <text x="449.5" y="403" text-anchor="middle">18:00</text>
+        <text x="572" y="403" text-anchor="end">现在</text>
       </g>
 
-      <!-- Row 3: Gemini Web -->
-      <g transform="translate(28, 138)">
-        <circle r="16" fill="#ffffff" fill-opacity="0.06" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2.5"/>
-        <circle r="16" fill="none" stroke="#8b85ff" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="100.5 100.5" transform="rotate(-90)"/>
-        <path d="M 0 -7.5 Q 1.2 -1.2 7.5 0 Q 1.2 1.2 0 7.5 Q -1.2 1.2 -7.5 0 Q -1.2 -1.2 0 -7.5 Z" fill="url(#gemGrad)"/>
-        <text x="27" y="4.5" fill="#a5a0ff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="600">100%</text>
-      </g>
-    </g>
-
-    <!-- Connector Arrow 2 -> 3 -->
-    <g transform="translate(328, 174)" opacity="0.48">
-      <line x1="0" y1="0" x2="36" y2="0" stroke="#ffffff" stroke-width="1.2" stroke-dasharray="3 3"/>
-      <path d="M 32 -4 L 38 0 L 32 4" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-      <text x="18" y="-10" text-anchor="middle" fill="#ffffff" font-family="system-ui, -apple-system, sans-serif" font-size="9.5">点击</text>
-    </g>
-
-    <!-- ===================================================== -->
-    <!-- STAGE 3: Liquid Glass Inspector Card (Right)          -->
-    <!-- ===================================================== -->
-    <g transform="translate(384, 58)">
-      <text x="256" y="-12" text-anchor="middle" fill="#ffffff" fill-opacity="0.58" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="500">③ 点击展开毛玻璃详情卡（速率 · 预估 · 24h 趋势）</text>
-
-      <!-- Card Surface -->
-      <rect x="0" y="0" width="512" height="328" rx="20" fill="url(#glassFill)" stroke="url(#glassRim)" stroke-width="1"/>
-
-      <!-- Header -->
-      <g transform="translate(22, 22)">
-        <g transform="translate(9, 10)">
-          <path d="M -7 7 C -4.8 -1 -2.7 -8 0 -8 C 2.7 -8 4.8 -1 7 7 C 5.4 7.5 4.1 7.3 3.4 6 C 2.1 2.2 1.1 -1.3 0 -1.3 C -1.1 -1.3 -2.1 2.2 -3.4 6 C -4.1 7.3 -5.4 7.5 -7 7 Z" fill="url(#agyGrad)"/>
+      <!-- Settings, refresh, and the provider's usage portal. -->
+      <path d="M28 421.5H572" stroke="#d6e9ff" stroke-opacity=".17"/>
+      <g fill="none" stroke="#d2ddef" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <g transform="translate(38 444)">
+          <path d="M-2-9.5H2L2.6-7L4.5-6L7-6.7L9-3.3L7.2-1.4V1.4L9 3.3L7 6.7L4.5 6L2.6 7L2 9.5H-2L-2.6 7L-4.5 6L-7 6.7L-9 3.3L-7.2 1.4V-1.4L-9-3.3L-7-6.7L-4.5-6L-2.6-7Z"/>
+          <circle r="3.2"/>
         </g>
-        <text x="26" y="14" fill="#ffffff" font-family="system-ui, -apple-system, sans-serif" font-size="15.5" font-weight="600">Antigravity</text>
-
-        <!-- Mode Toggle Pill (% | flame) -->
-        <rect x="408" y="0" width="60" height="24" rx="7.5" fill="#ffffff" fill-opacity="0.08"/>
-        <rect x="438" y="2.5" width="27.5" height="19" rx="5.5" fill="#ffffff" fill-opacity="0.16"/>
-        <text x="422" y="16" text-anchor="middle" fill="#ffffff" fill-opacity="0.48" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="600">%</text>
-        <text x="451.5" y="15.5" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="10.5">⚡</text>
-
-        <text x="0" y="34" fill="#ffffff" fill-opacity="0.52" font-family="system-ui, -apple-system, sans-serif" font-size="11.5">5h / 周配额</text>
-        <text x="468" y="34" text-anchor="end" fill="#ffffff" fill-opacity="0.42" font-family="ui-monospace, Menlo, monospace" font-size="11">刚刚</text>
+        <path d="M84.5 439.5A7.8 7.8 0 1 0 85.7 446M84.5 434.5V439.5H79.5"/>
+        <path d="M563 436H556Q554 436 554 438V450Q554 452 556 452H568Q570 452 570 450V443M561 445L571 435M565 435H571V441"/>
       </g>
-
-      <!-- Quota Window Rows -->
-      <!-- Row 1 (Hovered Glass Highlight) -->
-      <rect x="14" y="74" width="484" height="32" rx="9" fill="#ffffff" fill-opacity="0.075"/>
-      <g transform="translate(24, 90)">
-        <circle cx="0" cy="0" r="3.5" fill="#60a5fa"/>
-        <text x="14" y="4" fill="#ffffff" fill-opacity="0.94" font-family="system-ui, -apple-system, sans-serif" font-size="12.5" font-weight="500">Gemini · 5 小时</text>
-        <!-- Pace bar -->
-        <rect x="218" y="-2.2" width="90" height="4.4" rx="2.2" fill="#ffffff" fill-opacity="0.14"/>
-        <rect x="218" y="-2.2" width="61" height="4.4" rx="2.2" fill="#60a5fa"/>
-        <rect x="258" y="-5" width="2" height="10" rx="1" fill="#ffffff" fill-opacity="0.90"/>
-        <!-- Rate & projection -->
-        <text x="382" y="4" text-anchor="end" fill="#34d399" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="600">9.8%/h</text>
-        <text x="464" y="4" text-anchor="end" fill="#ffffff" fill-opacity="0.58" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">→ 46%</text>
-      </g>
-
-      <!-- Row 2 -->
-      <g transform="translate(24, 124)">
-        <circle cx="0" cy="0" r="3.5" fill="#60a5fa"/>
-        <text x="14" y="4" fill="#ffffff" fill-opacity="0.90" font-family="system-ui, -apple-system, sans-serif" font-size="12.5" font-weight="500">Gemini · 7 天</text>
-        <rect x="218" y="-2.2" width="90" height="4.4" rx="2.2" fill="#ffffff" fill-opacity="0.14"/>
-        <rect x="218" y="-2.2" width="73" height="4.4" rx="2.2" fill="#60a5fa"/>
-        <rect x="285" y="-5" width="2" height="10" rx="1" fill="#ffffff" fill-opacity="0.90"/>
-        <text x="382" y="4" text-anchor="end" fill="#34d399" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="600">1.2%/h</text>
-        <text x="464" y="4" text-anchor="end" fill="#ffffff" fill-opacity="0.52" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">周三 22:38</text>
-      </g>
-
-      <!-- Row 3 -->
-      <g transform="translate(24, 156)">
-        <circle cx="0" cy="0" r="3.5" fill="#2dd4bf"/>
-        <text x="14" y="4" fill="#ffffff" fill-opacity="0.90" font-family="system-ui, -apple-system, sans-serif" font-size="12.5" font-weight="500">Claude / GPT · 5 小时</text>
-        <rect x="218" y="-2.2" width="90" height="4.4" rx="2.2" fill="#ffffff" fill-opacity="0.14"/>
-        <rect x="218" y="-2.2" width="90" height="4.4" rx="2.2" fill="#2dd4bf"/>
-        <text x="382" y="4" text-anchor="end" fill="#2dd4bf" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="600">100%</text>
-        <text x="464" y="4" text-anchor="end" fill="#ffffff" fill-opacity="0.46" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">满额</text>
-      </g>
-
-      <!-- Row 4 -->
-      <g transform="translate(24, 188)">
-        <circle cx="0" cy="0" r="3.5" fill="#2dd4bf"/>
-        <text x="14" y="4" fill="#ffffff" fill-opacity="0.90" font-family="system-ui, -apple-system, sans-serif" font-size="12.5" font-weight="500">Claude / GPT · 7 天</text>
-        <rect x="218" y="-2.2" width="90" height="4.4" rx="2.2" fill="#ffffff" fill-opacity="0.14"/>
-        <rect x="218" y="-2.2" width="90" height="4.4" rx="2.2" fill="#2dd4bf"/>
-        <text x="382" y="4" text-anchor="end" fill="#2dd4bf" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="600">100%</text>
-        <text x="464" y="4" text-anchor="end" fill="#ffffff" fill-opacity="0.46" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">满额</text>
-      </g>
-
-      <!-- 24h Segmented Equalizer Chart -->
-      <g transform="translate(22, 218)">
-        <text x="0" y="10" fill="#ffffff" fill-opacity="0.52" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">24h</text>
-        <text x="468" y="10" text-anchor="end" fill="#60a5fa" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500">14:00  -8.4%</text>
-
-        <!-- 24 segmented vertical bars -->
-        <g transform="translate(0, 20)">
-          <!-- Col 0..23 baseline + stacked segments -->
-          <!-- Idle hours -->
-          <rect x="0"   y="42" width="13" height="3" rx="1.2" fill="#ffffff" fill-opacity="0.12"/>
-          <rect x="19"  y="42" width="13" height="3" rx="1.2" fill="#ffffff" fill-opacity="0.12"/>
-          <!-- Col 2 (4 seg) -->
-          <rect x="38"  y="42" width="13" height="3" rx="1.2" fill="#8b5cf6"/>
-          <rect x="38"  y="37" width="13" height="3" rx="1.2" fill="#7c6cf8"/>
-          <rect x="38"  y="32" width="13" height="3" rx="1.2" fill="#6b80fa"/>
-          <rect x="38"  y="27" width="13" height="3" rx="1.2" fill="#5796fc"/>
-          <!-- Col 3 (2 seg) -->
-          <rect x="57"  y="42" width="13" height="3" rx="1.2" fill="#8b5cf6"/>
-          <rect x="57"  y="37" width="13" height="3" rx="1.2" fill="#7376f9"/>
-          <!-- Col 4 (1 seg) -->
-          <rect x="76"  y="42" width="13" height="3" rx="1.2" fill="#8b5cf6"/>
-          <!-- Col 5..7 idle -->
-          <rect x="95"  y="42" width="13" height="3" rx="1.2" fill="#ffffff" fill-opacity="0.12"/>
-          <rect x="114" y="42" width="13" height="3" rx="1.2" fill="#ffffff" fill-opacity="0.12"/>
-          <!-- Col 7 (5 seg) -->
-          <rect x="133" y="42" width="13" height="3" rx="1.2" fill="#8b5cf6"/>
-          <rect x="133" y="37" width="13" height="3" rx="1.2" fill="#7c6cf8"/>
-          <rect x="133" y="32" width="13" height="3" rx="1.2" fill="#6c7efa"/>
-          <rect x="133" y="27" width="13" height="3" rx="1.2" fill="#5c92fb"/>
-          <rect x="133" y="22" width="13" height="3" rx="1.2" fill="#4aa6fd"/>
-          <!-- Col 8 (3 seg) -->
-          <rect x="152" y="42" width="13" height="3" rx="1.2" fill="#8b5cf6"/>
-          <rect x="152" y="37" width="13" height="3" rx="1.2" fill="#7476f9"/>
-          <rect x="152" y="32" width="13" height="3" rx="1.2" fill="#5d90fb"/>
-          <!-- Col 9..11 quiet -->
-          <rect x="171" y="42" width="13" height="3" rx="1.2" fill="#ffffff" fill-opacity="0.14"/>
-          <rect x="190" y="42" width="13" height="3" rx="1.2" fill="#ffffff" fill-opacity="0.14"/>
-          <rect x="209" y="42" width="13" height="3" rx="1.2" fill="#8b5cf6"/>
-          <!-- Col 12 (4 seg) -->
-          <rect x="228" y="42" width="13" height="3" rx="1.2" fill="#8b5cf6"/>
-          <rect x="228" y="37" width="13" height="3" rx="1.2" fill="#7c6cf8"/>
-          <rect x="228" y="32" width="13" height="3" rx="1.2" fill="#6982fa"/>
-          <rect x="228" y="27" width="13" height="3" rx="1.2" fill="#5498fc"/>
-          <!-- Col 13 (6 seg) -->
-          <rect x="247" y="42" width="13" height="3" rx="1.2" fill="#8b5cf6"/>
-          <rect x="247" y="37" width="13" height="3" rx="1.2" fill="#7e6af8"/>
-          <rect x="247" y="32" width="13" height="3" rx="1.2" fill="#707af9"/>
-          <rect x="247" y="27" width="13" height="3" rx="1.2" fill="#608cfb"/>
-          <rect x="247" y="22" width="13" height="3" rx="1.2" fill="#509efc"/>
-          <rect x="247" y="17" width="13" height="3" rx="1.2" fill="#40b0fe"/>
-          <!-- Col 14 (4 seg) -->
-          <rect x="266" y="42" width="13" height="3" rx="1.2" fill="#8b5cf6"/>
-          <rect x="266" y="37" width="13" height="3" rx="1.2" fill="#7a6ef8"/>
-          <rect x="266" y="32" width="13" height="3" rx="1.2" fill="#6884fa"/>
-          <rect x="266" y="27" width="13" height="3" rx="1.2" fill="#5598fc"/>
-          <!-- Col 15 (2 seg) -->
-          <rect x="285" y="42" width="13" height="3" rx="1.2" fill="#8b5cf6"/>
-          <rect x="285" y="37" width="13" height="3" rx="1.2" fill="#707af9"/>
-          <!-- Col 16..18 quiet -->
-          <rect x="304" y="42" width="13" height="3" rx="1.2" fill="#ffffff" fill-opacity="0.16"/>
-          <rect x="323" y="42" width="13" height="3" rx="1.2" fill="#ffffff" fill-opacity="0.16"/>
-          <rect x="342" y="42" width="13" height="3" rx="1.2" fill="#8b5cf6"/>
-          <rect x="342" y="37" width="13" height="3" rx="1.2" fill="#7476f9"/>
-          <!-- Col 19 (3 seg) -->
-          <rect x="361" y="42" width="13" height="3" rx="1.2" fill="#8b5cf6"/>
-          <rect x="361" y="37" width="13" height="3" rx="1.2" fill="#7278f9"/>
-          <rect x="361" y="32" width="13" height="3" rx="1.2" fill="#5b92fb"/>
-          <!-- Col 20 (Recent teal -> mint, 4 seg) -->
-          <rect x="380" y="42" width="13" height="3" rx="1.2" fill="#24a8db"/>
-          <rect x="380" y="37" width="13" height="3" rx="1.2" fill="#2bc0c9"/>
-          <rect x="380" y="32" width="13" height="3" rx="1.2" fill="#36d4b6"/>
-          <rect x="380" y="27" width="13" height="3" rx="1.2" fill="#46e5a3"/>
-          <!-- Col 21 (Recent, 5 seg) -->
-          <rect x="399" y="42" width="13" height="3" rx="1.2" fill="#24a8db"/>
-          <rect x="399" y="37" width="13" height="3" rx="1.2" fill="#2bbac9"/>
-          <rect x="399" y="32" width="13" height="3" rx="1.2" fill="#32ccb8"/>
-          <rect x="399" y="27" width="13" height="3" rx="1.2" fill="#3cdaa8"/>
-          <rect x="399" y="22" width="13" height="3" rx="1.2" fill="#48e89a"/>
-          <!-- Col 22 (Recent, 6 seg) -->
-          <rect x="418" y="42" width="13" height="3" rx="1.2" fill="#24a8db"/>
-          <rect x="418" y="37" width="13" height="3" rx="1.2" fill="#2ab7cc"/>
-          <rect x="418" y="32" width="13" height="3" rx="1.2" fill="#30c6bd"/>
-          <rect x="418" y="27" width="13" height="3" rx="1.2" fill="#37d5ae"/>
-          <rect x="418" y="22" width="13" height="3" rx="1.2" fill="#3fe1a0"/>
-          <rect x="418" y="17" width="13" height="3" rx="1.2" fill="#49eb94"/>
-          <!-- Col 23 (Current hovered hour, 8 seg) -->
-          <rect x="437" y="42" width="13" height="3" rx="1.2" fill="#60a5fa"/>
-          <rect x="437" y="37" width="13" height="3" rx="1.2" fill="#60a5fa"/>
-          <rect x="437" y="32" width="13" height="3" rx="1.2" fill="#60a5fa"/>
-          <rect x="437" y="27" width="13" height="3" rx="1.2" fill="#60a5fa"/>
-          <rect x="437" y="22" width="13" height="3" rx="1.2" fill="#60a5fa"/>
-          <rect x="437" y="17" width="13" height="3" rx="1.2" fill="#60a5fa"/>
-          <rect x="437" y="12" width="13" height="3" rx="1.2" fill="#60a5fa"/>
-          <rect x="437" y="7"  width="13" height="3" rx="1.2" fill="#60a5fa"/>
-          <rect x="456" y="42" width="12" height="3" rx="1.2" fill="#ffffff" fill-opacity="0.18"/>
-        </g>
-      </g>
-
-      <!-- Minimal Icon Footer -->
-      <g transform="translate(22, 298)" opacity="0.56">
-        <circle cx="7" cy="7" r="5" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-dasharray="2.5 1.8"/>
-        <circle cx="7" cy="7" r="2" fill="none" stroke="#ffffff" stroke-width="1.2"/>
-        <path d="M 33 3 A 5 5 0 1 1 28.5 9.5" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>
-        <path d="M 31 1 L 34 3.2 L 31.2 5.4" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-        <rect x="455" y="2" width="11" height="11" rx="2.5" fill="none" stroke="#ffffff" stroke-width="1.3"/>
-        <path d="M 461 7 L 467 1 M 463 1 L 467 1 L 467 5" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-      </g>
-    </g>
-
-    <!-- Bottom Subtle Pill Callouts -->
-    <g transform="translate(52, 404)" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#ffffff" fill-opacity="0.56">
-      <text x="0" y="0">✦ 100% 本地运行 · 零遥测</text>
-      <text x="190" y="0">✦ 自由上下拖拽 · 左右磁吸贴边</text>
-      <text x="418" y="0">✦ 实时速率 (%/h) 与重置回满推送</text>
-      <text x="668" y="0">✦ 原生 Swift 6 · 极致轻量低占用</text>
+      <text x="100" y="449" fill="#bdcde2" font-size="13.5" font-weight="500">刚刚更新</text>
     </g>
   </g>
 </svg>
