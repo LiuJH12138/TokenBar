@@ -38,6 +38,7 @@ enum HUDLayout {
 
 struct FloatingHUDView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var dragActive = false
 
@@ -81,6 +82,16 @@ struct FloatingHUDView: View {
                 .frame(width: isExpanded ? HUDLayout.expandedWidth : HUDLayout.collapsedWidth)
                 .background {
                     AppleLiquidGlassBackground(cornerRadius: 26, isEmphasized: hudState.isHovered || hudState.isDragging)
+                }
+                .overlay(alignment: .top) {
+                    Capsule()
+                        .fill(.primary.opacity(contrast == .increased ? 0.66 : 0.26))
+                        .frame(width: 16, height: 2.5)
+                        .padding(.top, 4)
+                        .opacity(hudState.isHovered || hudState.isDragging ? 1 : 0)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hudState.isHovered)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
                 .onHover(perform: onHoverCapsule)
@@ -127,7 +138,7 @@ struct FloatingHUDView: View {
                 .frame(width: HUDLayout.rowHeight, height: HUDLayout.rowHeight)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glassIcon)
         .accessibilityLabel("订阅源设置")
         .accessibilityValue("未启用订阅")
         .help("未启用订阅，点击打开订阅源设置")
@@ -145,11 +156,11 @@ struct FloatingHUDView: View {
         return Button {
             if !hudState.isDragging && !dragActive { onSelectProvider(kind) }
         } label: {
-            HStack(spacing: isExpanded ? 6 : 0) {
+            HStack(spacing: isExpanded ? 7 : 0) {
                 if isRightDocked && isExpanded {
                     percentLabel(for: kind, quota: quota)
-                        .frame(width: 44, alignment: .trailing)
-                        .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .trailing)))
+                        .frame(width: 45, alignment: .trailing)
+                        .transition(.opacity)
                 }
 
                 QuotaRingView(
@@ -158,25 +169,34 @@ struct FloatingHUDView: View {
                     isSelected: isSelected,
                     isHovered: isRowHovered,
                     hasRecentReset: recentReset,
-                    diameter: 32
+                    dockEdge: coordinator.settings.hudDockEdge
                 )
+                .frame(width: HUDLayout.rowHeight, height: HUDLayout.rowHeight)
 
                 if !isRightDocked && isExpanded {
                     percentLabel(for: kind, quota: quota)
-                        .frame(width: 44, alignment: .leading)
-                        .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
+                        .frame(width: 45, alignment: .leading)
+                        .transition(.opacity)
                 }
             }
-            .padding(1)
             .background {
-                if isSelected || isRowHovered {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(Color.primary.opacity(isSelected ? 0.11 : 0.06))
+                if isSelected {
+                    let tint = quota.tint(for: kind, scheme: colorScheme)
+                    Capsule()
+                        .fill(tint.opacity(colorScheme == .dark ? 0.14 : 0.10))
+                        .overlay {
+                            Capsule().strokeBorder(
+                                LinearGradient(colors: [.primary.opacity(0.14), .white.opacity(0.35)],
+                                               startPoint: .top, endPoint: .bottom),
+                                lineWidth: 0.75
+                            )
+                        }
+                        .padding(.horizontal, -2)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glassPillRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(kind.displayName)
         .accessibilityValue(recentReset ? "\(summary)，最近已重置" : summary)
@@ -202,10 +222,13 @@ struct FloatingHUDView: View {
         case nil: coordinator.isRefreshing ? "…" : "—"
         }
         return Text(text)
-            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+            .font(.system(size: 14, weight: .semibold, design: .rounded))
             .monospacedDigit()
+            .contentTransition(reduceMotion ? .identity : .numericText())
+            .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: text)
             .glassForeground(quota.tint(for: kind, scheme: colorScheme))
             .lineLimit(1)
+            .minimumScaleFactor(0.9)
     }
 
     private func summaryText(for quota: QuotaPresentation, snapshot: ProviderSnapshot?, now: Date) -> String {

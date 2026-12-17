@@ -2,30 +2,33 @@ import SwiftUI
 import TokenBarCore
 
 struct ProviderBrandIcon: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
     let provider: ProviderKind
     var size: CGFloat = 16
 
     var body: some View {
+        let tint = provider.adaptiveRingColor(for: scheme)
+        let highlight = tint.mix(with: .white, by: scheme == .dark ? 0.28 : 0.15)
         Group {
             switch provider {
             case .chatgpt:
                 OpenAIKnotShape()
                     .stroke(
                         LinearGradient(
-                            colors: [Color(red: 0.25, green: 0.90, blue: 0.62), Color(red: 0.08, green: 0.72, blue: 0.48)],
+                            colors: [highlight, tint],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        style: StrokeStyle(lineWidth: max(1.2, size * 0.085), lineCap: .round, lineJoin: .round)
+                        style: StrokeStyle(lineWidth: max(1, size * 0.075), lineCap: .round, lineJoin: .round)
                     )
             case .antigravity:
                 AntigravityArchShape()
                     .fill(
                         LinearGradient(
                             colors: [
-                                Color(red: 0.34, green: 0.82, blue: 1.0),
-                                Color(red: 0.44, green: 0.56, blue: 1.0),
-                                Color(red: 0.74, green: 0.42, blue: 0.98)
+                                tint.mix(with: .cyan, by: 0.5), tint,
+                                ProviderKind.geminiWeb.adaptiveRingColor(for: scheme)
                             ],
                             startPoint: .bottomLeading,
                             endPoint: .topTrailing
@@ -36,9 +39,8 @@ struct ProviderBrandIcon: View {
                     .fill(
                         LinearGradient(
                             colors: [
-                                Color(red: 0.45, green: 0.68, blue: 1.0),
-                                Color(red: 0.56, green: 0.48, blue: 1.0),
-                                Color(red: 0.86, green: 0.48, blue: 0.82)
+                                ProviderKind.antigravity.adaptiveRingColor(for: scheme),
+                                tint, tint.mix(with: .pink, by: 0.45)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
@@ -49,7 +51,7 @@ struct ProviderBrandIcon: View {
                     GeminiSparkShape()
                         .fill(
                             LinearGradient(
-                                colors: [Color(red: 0.28, green: 0.84, blue: 0.98), Color(red: 0.32, green: 0.54, blue: 1.0)],
+                                colors: [highlight, tint.mix(with: .blue, by: 0.5)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
@@ -57,14 +59,30 @@ struct ProviderBrandIcon: View {
                         .frame(width: size * 0.78, height: size * 0.78)
                         .offset(x: -size * 0.08, y: size * 0.06)
                     GeminiSparkShape()
-                        .fill(Color(red: 0.55, green: 0.92, blue: 1.0))
+                        .fill(tint)
                         .frame(width: size * 0.36, height: size * 0.36)
                         .offset(x: size * 0.28, y: -size * 0.26)
                 }
             }
         }
         .frame(width: size, height: size)
+        .contrast(contrast == .increased ? 1.45 : 1)
         .accessibilityHidden(true)
+    }
+}
+
+struct ProviderBadge: View {
+    @Environment(\.colorScheme) private var scheme
+    let provider: ProviderKind
+    var size: CGFloat = 42
+
+    var body: some View {
+        ProviderBrandIcon(provider: provider, size: size * 0.62)
+            .frame(width: size, height: size)
+            .background(provider.adaptiveRingColor(for: scheme).opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.30, style: .continuous))
+            .appleGlassCard(cornerRadius: size * 0.30)
+            .accessibilityHidden(true)
     }
 }
 

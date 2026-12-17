@@ -29,6 +29,7 @@ final class FloatingHUDController: NSObject {
 
     private var hudPanel: HUDPanel?
     private var inspectorPanel: HUDPanel?
+    private static let inspectorWidth: CGFloat = 396
     private var inspectorGeneration: UInt64 = 0
     private var collapseTask: Task<Void, Never>?
     private var globalClickMonitor: Any?
@@ -230,7 +231,7 @@ final class FloatingHUDController: NSObject {
 
         let hosting = NSHostingController(rootView: view)
         hosting.sizingOptions = []
-        let panel = inspectorPanel ?? HUDPanel(size: NSSize(width: 400, height: 206))
+        let panel = inspectorPanel ?? HUDPanel(size: NSSize(width: Self.inspectorWidth, height: 260))
         inspectorPanel = panel
         let wasVisible = panel.isVisible
         // Replace a pending fade even when the panel has not yet been ordered out.
@@ -309,11 +310,11 @@ final class FloatingHUDController: NSObject {
               let hosting = panel.contentViewController as? NSHostingController<ProviderInspectorView> else { return }
 
         let bounds = screen.visibleFrame.insetBy(dx: 4, dy: 6)
-        let width = min(400, bounds.width)
+        let width = min(Self.inspectorWidth, bounds.width)
         let height: CGFloat
         if remeasure {
             let fitting = hosting.sizeThatFits(in: NSSize(width: width, height: bounds.height))
-            height = min(bounds.height, max(206, ceil(fitting.height)))
+            height = min(bounds.height, max(220, ceil(fitting.height)))
         } else {
             height = min(bounds.height, panel.frame.height)
         }
@@ -322,7 +323,7 @@ final class FloatingHUDController: NSObject {
         let x = coordinator.settings.hudDockEdge == .left ? hudFrame.minX + offset : hudFrame.maxX - offset - width
         let anchorY = hudFrame.maxY - HUDLayout.rowCenter(fromTop: row)
         let target = NSRect(x: min(bounds.maxX - width, max(bounds.minX, round(x))),
-                            y: min(bounds.maxY - height, max(bounds.minY, round(anchorY + 32 - height))),
+                            y: min(bounds.maxY - height, max(bounds.minY, round(anchorY + 52 - height))),
                             width: width, height: height)
         move(panel, to: target, animated: animated)
     }

@@ -1,8 +1,8 @@
-import AppKit
 import SwiftUI
 import TokenBarCore
 
 struct ProviderCardView: View {
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let coordinator: QuotaCoordinator
     let snapshot: ProviderSnapshot
@@ -16,28 +16,21 @@ struct ProviderCardView: View {
 
     @State private var isHovered = false
 
-    private var primaryPace: PaceStatus {
-        snapshot.primaryWindow?.paceStatus(now: now) ?? .unknown
-    }
+    private var tint: Color { snapshot.provider.adaptiveRingColor(for: scheme) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Button {
-                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
-                    onToggleExpand()
-                }
-            } label: {
-                headerRow.contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(isExpanded ? "已展开" : "已折叠")
-            .accessibilityHint(isExpanded ? "收起详情" : "展开详情")
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: onToggleExpand) { headerRow }
+                .buttonStyle(.glassSurface)
+                .accessibilityValue(isExpanded ? "已展开" : "已折叠")
+                .accessibilityHint(isExpanded ? "收起详情" : "展开详情")
+                .onHover { isHovered = $0 }
 
             switch snapshot.status {
             case .connected:
                 if snapshot.windows.isEmpty {
                     Text(snapshot.statusMessage ?? "在限额范围内")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 } else {
                     windowsList
@@ -48,125 +41,116 @@ struct ProviderCardView: View {
 
             if isExpanded {
                 expandedDetailsView
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: -5)))
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 11)
-        .appleGlassCard(cornerRadius: 13, isInteractive: isHovered)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 12)
+        .appleGlassCard(cornerRadius: 17)
         .overlay {
             if isRecommended && snapshot.status == .connected {
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .strokeBorder(snapshot.provider.accentColor.opacity(0.38), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .strokeBorder(tint.opacity(0.42), lineWidth: 1)
+                    .allowsHitTesting(false)
             }
         }
-        .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                isHovered = hovering
-            }
-        }
+        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.88), value: isExpanded)
     }
 
     private var headerRow: some View {
-        HStack(spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(snapshot.provider.accentColor.opacity(0.13))
-                    .frame(width: 26, height: 26)
-                ProviderBrandIcon(provider: snapshot.provider, size: 14)
-            }
+        let quota = QuotaPresentation(snapshot: snapshot)
+        let recentReset = coordinator.recentResetEvents.contains {
+            $0.provider == snapshot.provider && now.timeIntervalSince($0.detectedAt) < 1800
+        }
+        return HStack(spacing: 10) {
+            QuotaRingView(provider: snapshot.provider, quota: quota,
+                          isHovered: isHovered, hasRecentReset: recentReset, diameter: 26)
 
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(snapshot.provider.displayName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                if let plan = snapshot.compactPlanTitle {
-                    Text(plan)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    if let plan = snapshot.compactPlanTitle {
+                        GlassBadge(text: plan, tint: tint).help(plan)
+                    }
+                    attentionBadge.fixedSize()
                 }
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 0)
 
-            attentionBadge
-
+            if snapshot.status == .connected {
+                Text(quota.percentText)
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: quota.number)
+                    .glassForeground(quota.tint(for: snapshot.provider, scheme: scheme))
+                    .fixedSize()
+                    .accessibilityLabel(quota.isDepleted ? "最低余量 0%" : quota.summary)
+            }
             Image(systemName: "chevron.down")
-                .accessibilityHidden(true)
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
                 .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                .opacity(isHovered || isExpanded ? 0.85 : 0.35)
+                .accessibilityHidden(true)
         }
     }
 
-    /// Only surface a status pill when action or urgency actually exists — silence means healthy.
+    /// Healthy windows need no extra label.
     @ViewBuilder
     private var attentionBadge: some View {
         switch snapshot.status {
         case .connected:
-            switch primaryPace {
+            switch snapshot.primaryWindow?.paceStatus(now: now) ?? .unknown {
             case .expiringUnused:
-                pill(text: "快重置", color: Color(nsColor: .systemOrange))
+                GlassBadge(text: "快重置", tint: .orange)
             case .burningFast:
-                pill(text: "偏快", color: Color(nsColor: .systemOrange))
+                GlassBadge(text: "偏快", tint: .orange)
             case .exhausted:
                 if snapshot.hasAnyAvailablePool {
-                    pill(text: "部分用尽", color: Color(nsColor: .systemOrange))
+                    GlassBadge(text: "部分用尽", tint: .orange)
                 } else {
-                    pill(text: "已用尽", color: Color(nsColor: .systemRed))
+                    GlassBadge(text: "已用尽", tint: .red)
                 }
             case .comfortable, .onTrack, .unknown:
                 EmptyView()
             }
         case .needsAuth:
-            pill(text: "待登录", color: Color(nsColor: .systemOrange))
+            GlassBadge(text: "待登录", tint: .orange)
         case .degraded:
-            pill(text: "受限", color: Color(nsColor: .systemOrange))
+            GlassBadge(text: "受限", tint: .orange)
         case .error:
-            pill(text: "异常", color: Color(nsColor: .systemRed))
+            GlassBadge(text: "异常", tint: .red)
         }
     }
 
-    private func pill(text: String, color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 9.5, weight: .semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 6.5)
-            .padding(.vertical, 2.5)
-            .background(color.opacity(0.14), in: Capsule())
-            .lineLimit(1)
-    }
-
     private var windowsList: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(snapshot.windows) { window in
                 let quota = QuotaPresentation(window)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(window.label)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.primary.opacity(0.78))
+                            .font(.system(size: 12, weight: .medium))
                             .lineLimit(1)
-
-                        Spacer(minLength: 4)
-
+                            .truncationMode(.middle)
+                            .help(window.label)
+                        Spacer(minLength: 0)
                         Text(quota.percentText)
-                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                            .glassForeground(quota.isDepleted ? Color(nsColor: .systemRed) : .primary)
-
-                        Text(window.formattedCompactCountdown(now: now))
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .glassForeground(quota.isDepleted ? .red : .primary)
+                            .fixedSize()
+                        Label(window.formattedCompactCountdown(now: now), systemImage: "clock")
+                            .font(.system(size: 11))
                             .monospacedDigit()
                             .glassForeground(.secondary)
-                            .frame(minWidth: 44, alignment: .trailing)
                             .lineLimit(1)
+                            .frame(minWidth: 54, alignment: .trailing)
+                            .help(window.formattedCountdown(now: now))
                     }
-
                     QuotaProgressBar(window: window, provider: snapshot.provider, now: now)
                 }
                 .accessibilityElement(children: .ignore)
@@ -178,116 +162,72 @@ struct ProviderCardView: View {
     }
 
     private var statusCalloutView: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             if let message = snapshot.statusMessage {
                 Text(message)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if snapshot.status == .degraded, !snapshot.windows.isEmpty {
+                GlassBadge(text: "缓存快照 · \(snapshot.fetchedAt.formatted(date: .abbreviated, time: .standard))",
+                           tint: .orange, symbol: "clock")
+                if isExpanded { windowsList }
             }
 
             HStack(spacing: 6) {
                 switch snapshot.provider {
                 case .geminiWeb:
-                    Button("登录 Google") { onOpenWebLogin() }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+                    Button("登录 Google", action: onOpenWebLogin).buttonStyle(.glassProminent)
                 case .antigravity:
-                    Button("重新检测") { onRefresh() }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    Button("设置") { onOpenSettings() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                    Button("重新检测", action: onRefresh).buttonStyle(.glassBordered)
+                    Button("设置", action: onOpenSettings).buttonStyle(.glassPill)
                 case .geminiLocal:
-                    Button("配置凭证") { onOpenSettings() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                    Button("配置凭证", action: onOpenSettings).buttonStyle(.glassBordered)
                 case .chatgpt:
-                    Button("重新检测") { onRefresh() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                    Button("重新检测", action: onRefresh).buttonStyle(.glassBordered)
                 }
-                Spacer()
             }
         }
     }
 
     private var expandedDetailsView: some View {
-        let primaryRate = snapshot.primaryWindow.flatMap {
-            $0.isDepleted ? nil : coordinator.burnMetrics(for: snapshot.provider, window: $0, now: now).formattedBurnRate
-        }
-        return VStack(alignment: .leading, spacing: 6) {
-            Divider().opacity(0.45)
-
+        VStack(alignment: .leading, spacing: 8) {
+            GlassDivider()
             if let account = snapshot.accountLabel, !account.isEmpty {
                 detailRow(label: "账号", value: account)
             }
-
-            if let primary = snapshot.primaryWindow, let resetClock = primary.formattedResetClock() {
-                detailRow(label: "重置", value: resetClock)
+            if let primary = snapshot.primaryWindow, snapshot.status == .connected {
+                if let resetClock = primary.formattedResetClock(now: now) {
+                    detailRow(label: "重置", value: resetClock)
+                }
+                if !primary.isDepleted,
+                   let rate = coordinator.burnMetrics(for: snapshot.provider, window: primary, now: now).formattedBurnRate {
+                    detailRow(label: "速率", value: rate)
+                }
             }
-
-            if let primaryRate {
-                detailRow(label: "速率", value: primaryRate)
-            }
-
             if let credit = snapshot.creditBalance, !credit.isEmpty, credit != "0" {
                 detailRow(label: "附加额度", value: credit)
             }
-
             if !snapshot.modelStatuses.isEmpty {
-                ModelChipRow(models: snapshot.modelStatuses.prefix(6))
-                    .padding(.top, 1)
+                ModelChipRow(models: snapshot.modelStatuses)
             }
-
-            HStack(spacing: 10) {
-                Button { onRefresh() } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("刷新")
-                .help("刷新")
-
-                Spacer()
-
-                if snapshot.provider == .geminiWeb {
-                    Button { onOpenWebLogin() } label: {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(snapshot.provider.accentColor)
-                    .accessibilityLabel("打开网页用量页")
-                    .help("打开网页用量页")
-                } else if let url = snapshot.provider.usagePortalURL {
-                    Button { NSWorkspace.shared.open(url) } label: {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(snapshot.provider.accentColor)
-                    .accessibilityLabel("打开官网")
-                    .help("打开官网")
-                }
-            }
-            .padding(.top, 2)
+            ProviderActions(provider: snapshot.provider, onRefresh: onRefresh,
+                            onOpenWebLogin: onOpenWebLogin, onOpenSettings: onOpenSettings)
+                .padding(.horizontal, -6)
         }
     }
 
     private func detailRow(label: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(label)
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
+            Text(label).foregroundStyle(.secondary)
             Spacer(minLength: 8)
             Text(value)
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(.primary.opacity(0.84))
+                .monospacedDigit()
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .help(value)
         }
+        .font(.system(size: 11.5, weight: .medium))
     }
 }

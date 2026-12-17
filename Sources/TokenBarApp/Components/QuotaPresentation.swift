@@ -16,15 +16,18 @@ extension ProviderSnapshot {
 struct QuotaPresentation {
     let window: QuotaWindow?
     let status: ProviderAuthStatus?
+    let isPartiallyDepleted: Bool
 
     init(_ window: QuotaWindow) {
         self.window = window
         status = .connected
+        isPartiallyDepleted = false
     }
 
     init(snapshot: ProviderSnapshot?) {
         status = snapshot?.status
         window = status == .connected ? snapshot?.primaryWindow : nil
+        isPartiallyDepleted = window?.isDepleted == true && snapshot?.hasAnyAvailablePool == true
     }
 
     var remaining: Double? { window?.effectiveRemainingPercent }
@@ -44,6 +47,7 @@ struct QuotaPresentation {
         case .degraded: return "受限"
         case .error: return "同步失败"
         case .connected, nil:
+            if isPartiallyDepleted { return "部分用尽，最低余量 0%" }
             if isDepleted { return "已用尽，剩余 0%" }
             return remaining == nil ? "暂无额度数据" : "剩余 \(percentText)"
         }
@@ -66,39 +70,67 @@ struct QuotaPresentation {
         if provider == .antigravity, window?.id.lowercased().hasPrefix("3p") == true {
             return Color(nsColor: .systemTeal)
         }
-        if provider == .geminiLocal, window?.id != "flash" { return Color(nsColor: .systemBlue) }
+        if provider == .geminiLocal, window?.id == "pro" {
+            return provider.adaptiveRingColor(for: scheme).mix(with: .blue, by: 0.32)
+        }
         return provider.adaptiveRingColor(for: scheme)
     }
 
     func menuBarColor(for provider: ProviderKind) -> NSColor {
-        statusColor ?? NSColor(provider.accentColor)
+        statusColor ?? provider.menuBarTint
     }
 }
 
 struct ModelChipRow: View {
-    let models: ArraySlice<ModelAvailability>
+    let models: [ModelAvailability]
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
+            LazyHStack(spacing: 6) {
                 ForEach(models) { item in
+                    let status = item.available ? "可用" : "已用尽"
                     HStack(spacing: 4) {
-                        Circle()
-                            .fill(item.available ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))
-                            .frame(width: 4.5, height: 4.5)
+                        Image(systemName: item.available ? "checkmark.circle.fill" : "minus.circle.fill")
+                            .foregroundStyle(item.available ? Color.green : .orange)
                         Text(item.modelName)
-                            .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundStyle(.primary.opacity(0.75))
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2.5)
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
                     .background(Color.primary.opacity(0.055), in: Capsule())
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(.isStaticText)
                     .accessibilityLabel(item.modelName)
-                    .accessibilityValue(item.available ? "可用" : "已用尽")
+                    .accessibilityValue(status)
+                    .help("\(item.modelName) · \(status)")
                 }
             }
         }
+    }
+}
+
+struct ProviderActions: View {
+    let provider: ProviderKind
+    let onRefresh: () -> Void
+    let onOpenWebLogin: () -> Void
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button("刷新", systemImage: "arrow.clockwise", action: onRefresh)
+            if provider == .geminiWeb {
+                Button("官网", systemImage: "arrow.up.right", action: onOpenWebLogin)
+                    .accessibilityLabel("打开 Gemini 用量页")
+                    .help("打开 Gemini 用量页")
+            } else if let url = provider.usagePortalURL {
+                Button("官网", systemImage: "arrow.up.right") { NSWorkspace.shared.open(url) }
+                    .help(url.absoluteString)
+            }
+            Spacer(minLength: 0)
+            Button("设置", systemImage: "gearshape", action: onOpenSettings)
+                .accessibilityLabel("订阅源设置")
+        }
+        .labelStyle(.titleAndIcon)
+        .buttonStyle(.glassPill)
     }
 }

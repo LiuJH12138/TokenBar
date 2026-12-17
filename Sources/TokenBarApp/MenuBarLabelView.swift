@@ -3,6 +3,8 @@ import SwiftUI
 import TokenBarCore
 
 struct MenuBarLabelView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     let coordinator: QuotaCoordinator
 
     private typealias Entry = (provider: ProviderKind, quota: QuotaPresentation)
@@ -33,9 +35,12 @@ struct MenuBarLabelView: View {
                 case .barsOnly, .barsAndPercent:
                     Image(nsImage: renderBarsImage(bars))
                     if coordinator.settings.menuBarStyle == .barsAndPercent {
-                        Text(compactPercentText(bars))
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        let value = compactPercentText(bars)
+                        Text(value)
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                             .monospacedDigit()
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                            .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: value)
                     }
                 case .iconOnly:
                     Image(systemName: iconSymbolName(for: all))
@@ -64,15 +69,16 @@ struct MenuBarLabelView: View {
     }
 
     private func renderBarsImage(_ entries: ArraySlice<Entry>) -> NSImage {
-        let width: CGFloat = 20
+        let width: CGFloat = 21
         let height: CGFloat = 13
         let showDot = hasRecentReset
+        let trackOpacity: CGFloat = contrast == .increased ? 0.4 : 0.20
 
         let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
             let count = entries.count
-            let barH: CGFloat = count >= 3 ? 2.5 : 3.2
-            let gap: CGFloat = count >= 3 ? 1.8 : 2.6
-            let barW: CGFloat = showDot ? 15.5 : 19.0
+            let barH: CGFloat = count >= 3 ? 2.5 : 3
+            let gap: CGFloat = count >= 3 ? 2 : 2.5
+            let barW: CGFloat = showDot ? 15.5 : 20
             let totalH = barH * CGFloat(count) + gap * CGFloat(max(0, count - 1))
             let baseY = (rect.height - totalH) * 0.5
 
@@ -81,7 +87,7 @@ struct MenuBarLabelView: View {
                 let y = baseY + CGFloat(count - 1 - index) * (barH + gap)
                 let track = NSRect(x: 0.5, y: y, width: barW, height: barH)
                 let radius = barH / 2
-                NSColor.labelColor.withAlphaComponent(0.22).setFill()
+                NSColor.labelColor.withAlphaComponent(trackOpacity).setFill()
                 NSBezierPath(roundedRect: track, xRadius: radius, yRadius: radius).fill()
 
                 guard entry.quota.fillFraction > 0 else { continue }
