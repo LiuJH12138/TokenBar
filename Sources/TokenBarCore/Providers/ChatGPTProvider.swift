@@ -18,62 +18,69 @@ public struct ChatGPTProvider: QuotaProvider {
     public func fetchSnapshot() async -> ProviderSnapshot {
         let login = ProviderSnapshot(provider: kind, status: .needsAuth, statusMessage: "请运行 codex login 登录 ChatGPT，然后刷新。",
                                      sourceDescription: source)
-        guard let data = try? Data(contentsOf: authURL), let auth = try? jsonObject(data),
-              let tokens = auth["tokens"] as? JSONObject, let token = nonempty(tokens["access_token"]) else { return login }
+        let data: Data
+        do { data = try readCredential(at: authURL) }
+        catch {
+            if error == .missing { return login }
+            return ProviderSnapshot(provider: kind, status: .error, statusMessage: error.message, sourceDescription: source)
+        }
+        guard let auth = try? jsonObject(data), let tokens = auth["tokens"] as? JSONObject,
+              let token = nonempty(tokens["access_token"]) else { return login }
         do {
             let json = try await http.request(URL(string: "https://chatgpt.com/backend-api/wham/usage")!,
                                               token: token, account: nonempty(tokens["account_id"]))
             return snapshot(json, now: .now)
-        } catch let error as URLError where error.code == .userAuthenticationRequired {
-            return login
         } catch {
-            return ProviderSnapshot(provider: kind, status: .error, statusMessage: "暂时无法读取 ChatGPT 额度，请稍后刷新。",
-                                    sourceDescription: source)
+            if error == .unauthorized { return login }
+            return ProviderSnapshot(provider: kind, status: .error, statusMessage: error.message, sourceDescription: source)
         }
     }
 
     private func snapshot(_ json: JSONObject, now: Date) -> ProviderSnapshot {
-        let limits = json["rate_limit"] as? JSONObject ?? [:]
         var windows: [QuotaWindow] = []
         func date(_ seconds: Double?) -> Date? {
             guard let seconds, (0...Date.distantFuture.timeIntervalSince1970).contains(seconds) else { return nil }
             return Date(timeIntervalSince1970: seconds)
         }
 
-        func addWindow(_ data: Any?, id: String, title: String? = nil, blocked: Bool = false) {
-            guard let object = data as? JSONObject, let used = number(object["used_percent"]),
-                  !windows.contains(where: { $0.id == id }) else { return }
-            let duration = number(object["limit_window_seconds"])
-            let relativeReset = number(object["reset_after_seconds"]).flatMap { seconds -> Date? in
-                guard (0...Date.distantFuture.timeIntervalSince(now)).contains(seconds) else { return nil }
-                return now.addingTimeInterval(seconds)
-            }
-            let reset = date(number(object["reset_at"])) ?? relativeReset
-            let period = windowLabel(duration)
-            let label = title.map { period.isEmpty ? $0 : "\($0) · \(period)" } ?? (period.isEmpty ? "使用额度" : period)
-            windows.append(QuotaWindow(id: id, label: label, usedPercent: used, windowDurationSeconds: duration,
-                                       resetAt: reset, isLimitReached: used >= 100 || blocked))
+        func blocked(_ data: JSONObject) -> Bool {
+            data["limit_reached"] as? Bool == true || data["allowed"] as? Bool == false
         }
 
-        let base = ["primary", "secondary"]
-        let blocked = limits["limit_reached"] as? Bool == true || limits["allowed"] as? Bool == false
-        let limitingID = base.max {
-            let left = limits["\($0)_window"] as? JSONObject
-            let right = limits["\($1)_window"] as? JSONObject
-            return (number(left?["used_percent"]) ?? -1) < (number(right?["used_percent"]) ?? -1)
-        }
-        for id in base {
-            addWindow(limits["\(id)_window"], id: id, blocked: blocked && id == limitingID)
-        }
-        for item in json["additional_rate_limits"] as? [JSONObject] ?? [] {
-            guard let name = nonempty(item["id"]) ?? nonempty(item["limit_name"]) ?? nonempty(item["title"]) else { continue }
-            let data = item["rate_limit"] as? JSONObject ?? item
-            for id in base {
-                addWindow(data["\(id)_window"], id: "additional.\(name).\(id)", title: nonempty(item["title"]) ?? name)
+        var seen: Set<String> = []
+        func addLimits(_ container: JSONObject, prefix: String, title: String? = nil) {
+            let limits = container["rate_limit"] as? JSONObject ?? container
+            let candidates = ["primary", "secondary"].compactMap { slot -> (id: String, data: JSONObject, used: Double)? in
+                guard let window = limits["\(slot)_window"] as? JSONObject, let used = number(window["used_percent"]),
+                      (-0.000001...100.000001).contains(used) else { return nil }
+                let id = prefix == "code_review." && slot == "primary" ? "code_review" : prefix + slot
+                return (id, window, min(100, max(0, used)))
+            }
+            // Group-level denial applies to the tightest valid window.
+            let denied = blocked(container) || blocked(limits)
+            let limitingID = denied ? candidates.max { $0.used < $1.used }?.id : nil
+            for (id, data, used) in candidates where seen.insert(id).inserted {
+                let duration = number(data["limit_window_seconds"]).flatMap { $0 > 0 ? $0 : nil }
+                let relativeReset = number(data["reset_after_seconds"]).flatMap { seconds -> Date? in
+                    guard (0...Date.distantFuture.timeIntervalSince(now)).contains(seconds) else { return nil }
+                    return now.addingTimeInterval(seconds)
+                }
+                let reset = date(number(data["reset_at"])) ?? relativeReset
+                let period = windowLabel(duration)
+                let label = title.map { period.isEmpty ? $0 : "\($0) · \(period)" } ?? (period.isEmpty ? "使用额度" : period)
+                windows.append(QuotaWindow(id: id, label: label, usedPercent: used, windowDurationSeconds: duration,
+                                           resetAt: reset, isLimitReached: used >= 100 || id == limitingID || blocked(data)))
             }
         }
-        let review = json["code_review_rate_limit"] as? JSONObject
-        addWindow(review?["primary_window"], id: "code_review", title: "代码审查")
+
+        if let limits = json["rate_limit"] as? JSONObject { addLimits(limits, prefix: "") }
+        for case let item as JSONObject in json["additional_rate_limits"] as? [Any] ?? [] {
+            guard let name = nonempty(item["id"]) ?? nonempty(item["limit_name"]) ?? nonempty(item["title"]) else { continue }
+            addLimits(item, prefix: "additional.\(name).", title: nonempty(item["title"]) ?? name)
+        }
+        if let review = json["code_review_rate_limit"] as? JSONObject {
+            addLimits(review, prefix: "code_review.", title: "代码审查")
+        }
 
         let usage = json["model_usage"] as? JSONObject ?? [:]
         let models = usage.keys.sorted().compactMap { key -> ModelAvailability? in
