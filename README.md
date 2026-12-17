@@ -27,7 +27,7 @@
     </td>
     <td width="50%" valign="top">
       <h3>Hero 详情卡与速率预估</h3>
-      <a href="#界面细节">v1.1 预览</a>用两条宽进度条对照余量和时间。查看 24 小时消耗图，按当前速率（<code>%/h</code>）估算重置时的余量或提前耗尽的时间。
+      双层宽幅双维度进度条直观对照余量与时间。内置 24 小时消耗图，按当前速率（<code>%/h</code>）估算重置余量或提前耗尽时间。
     </td>
   </tr>
   <tr>
@@ -45,10 +45,10 @@
 ## 界面细节
 
 <p align="center">
-  <a href="assets/preview-hud.svg"><img src="assets/preview-hud.svg" width="960" alt="v1.1 设计预览，ChatGPT 余量为 82%，详情卡分别展示 5 小时和 7 天额度、重置预估与 24 小时消耗柱状图" /></a>
+  <a href="assets/preview-hud.svg"><img src="assets/preview-hud.svg" width="960" alt="TokenBar v1.1 界面细节，ChatGPT 余量为 82%，详情卡分别展示 5 小时和 7 天额度、重置预估与 24 小时消耗柱状图" /></a>
 </p>
 <p align="center">
-  <sub>v1.1 设计预览 · 色条表示剩余额度，白线标出各周期的剩余时间占比。</sub>
+  <sub>TokenBar v1.1 · 色条表示剩余额度，白线标出各周期的剩余时间占比。</sub>
 </p>
 
 ## 支持的订阅源
@@ -91,8 +91,8 @@ ditto build/TokenBar.app /Applications/TokenBar.app && open /Applications/TokenB
 VERSION=1.1.0 BUILD_NUMBER=2 ARCHS=universal ./scripts/build_app.sh
 ```
 
-- `VERSION` 默认为 `1.0.0`，由三段数字组成。
-- `BUILD_NUMBER` 默认为 `1`，须为无前导零的正整数。
+- `VERSION` 默认为 `1.1.0`，由三段数字组成。
+- `BUILD_NUMBER` 默认为 `2`，须为无前导零的正整数。
 - `ARCHS` 默认为 `native`（本机），可选 `universal`（双架构）、`arm64` 或 `x86_64`。
 
 ```text
@@ -105,11 +105,13 @@ TokenBar/
 ├── Sources/
 │   ├── TokenBarApp/
 │   │   ├── Components/
+│   │   │   ├── InspectorUsageChart.swift
 │   │   │   ├── ProviderBrandIcon.swift
 │   │   │   ├── ProviderCardView.swift
 │   │   │   ├── QuotaPresentation.swift
 │   │   │   ├── QuotaProgressBar.swift
-│   │   │   └── QuotaRingView.swift
+│   │   │   ├── QuotaRingView.swift
+│   │   │   └── SettingsPreviews.swift
 │   │   ├── Views/
 │   │   │   ├── FloatingHUDController.swift
 │   │   │   ├── FloatingHUDView.swift
