@@ -1,0 +1,35 @@
+name: macOS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run tests
+        run: swift test -Xswiftc -warnings-as-errors
+
+      - name: Build release executable
+        run: swift build -c release --product TokenBar -Xswiftc -warnings-as-errors
+
+      - name: Type-check icon generator
+        run: swiftc -typecheck -warnings-as-errors scripts/generate_icon.swift
+
+      - name: Check and run packaging script
+        run: bash -n scripts/build_app.sh && ./scripts/build_app.sh
+
+      - name: Validate Info.plist
+        run: plutil -lint build/TokenBar.app/Contents/Info.plist
+
+      - name: Verify app signature
+        run: codesign --verify --strict --verbose=2 build/TokenBar.app
