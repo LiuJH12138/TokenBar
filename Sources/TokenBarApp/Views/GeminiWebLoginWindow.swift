@@ -45,7 +45,7 @@ final class GeminiWebLoginWindowController: NSObject, NSWindowDelegate {
             defer: false
         )
         win.title = "登录 Google · 同步 Gemini 网页版"
-        win.titlebarAppearsTransparent = false
+        win.titlebarAppearsTransparent = true
         win.center()
         win.contentViewController = hosting
         win.delegate = self
@@ -80,60 +80,60 @@ private struct GeminiWebLoginView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                HStack(spacing: 4) {
+            HStack(spacing: 12) {
+                HStack(spacing: 3) {
                     Button { page.webView?.goBack() } label: {
                         Image(systemName: "chevron.left")
-                            .frame(width: 24, height: 24)
                     }
-                    .buttonStyle(.borderless)
                     .accessibilityLabel("后退")
                     .help("后退")
 
                     Button { page.reload() } label: {
                         Image(systemName: "arrow.clockwise")
-                            .frame(width: 24, height: 24)
                     }
-                    .buttonStyle(.borderless)
                     .accessibilityLabel("刷新页面")
                     .help("刷新页面")
                 }
+                .buttonStyle(.glassIcon)
 
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     if page.state == .loading {
                         ProgressView().controlSize(.mini)
                     } else {
-                        Circle()
-                            .fill(page.state.tint)
-                            .frame(width: 7, height: 7)
+                        Image(systemName: page.state.symbol)
+                            .glassForeground(page.state.tint)
                             .accessibilityHidden(true)
                     }
                     Text(page.state.message)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12, weight: .medium))
                         .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.primary.opacity(0.05), in: Capsule())
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(page.state.tint.opacity(0.10), in: Capsule())
+                .accessibilityElement(children: .combine)
+                .help(page.state.message)
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 if page.state == .other {
                     Button("打开用量页") { page.openUsage() }
+                        .buttonStyle(.glassPill)
                 }
                 Button("取消", action: onCancel)
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.glassBordered)
                     .keyboardShortcut(.cancelAction)
                 Button("完成并同步", action: onFinish)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                     .disabled(page.state != .usage)
+                    .fixedSize()
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .background(reduceTransparency ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(.bar))
 
-            Divider()
+            GlassDivider()
 
             SharedGeminiWebView(page: page)
         }
@@ -171,6 +171,16 @@ private final class GeminiLoginPage: NSObject, WKNavigationDelegate {
             case .signIn, .other: Color(nsColor: .systemOrange)
             case .usage: .accentColor
             case .failed: Color(nsColor: .systemRed)
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .loading: "clock"
+            case .signIn: "person.crop.circle"
+            case .other: "arrow.up.right.square"
+            case .usage: "checkmark.circle.fill"
+            case .failed: "exclamationmark.triangle.fill"
             }
         }
     }

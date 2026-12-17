@@ -48,15 +48,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             onOpenWebLogin: onOpenWebLogin
         )
         let hosting = NSHostingController(rootView: rootView)
+        hosting.sizingOptions = []
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 470, height: 420),
-            styleMask: [.titled, .closable, .miniaturizable],
+            contentRect: NSRect(origin: .zero, size: SettingsView.windowSize),
+            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        win.title = "TokenBar"
-        win.center()
+        win.title = "TokenBar 设置"
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
         win.contentViewController = hosting
+        win.setContentSize(SettingsView.windowSize)
+        win.center()
         win.delegate = self
         win.isReleasedWhenClosed = false
         self.window = win
@@ -85,6 +89,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 }
 
 struct SettingsView: View {
+    static let windowSize = NSSize(width: 540, height: 500)
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+    @Namespace private var tabSelection
     let coordinator: QuotaCoordinator
     @Bindable var presentation: SettingsPresentation
     let onOpenWebLogin: () -> Void
@@ -111,17 +121,8 @@ struct SettingsView: View {
         let settings = coordinator.settings
 
         VStack(spacing: 0) {
-            Picker("设置类别", selection: $presentation.selectedTab) {
-                ForEach(SettingsTab.allCases) { tab in
-                    Label(tab.rawValue, systemImage: tab.symbol).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-
-            Divider()
+            tabBar
+            GlassDivider()
 
             ScrollView {
                 Group {
@@ -129,15 +130,27 @@ struct SettingsView: View {
                     case .general:
                         generalTab(settings: settings)
                     case .providers:
-                        providersTab(settings: settings)
+                        providersTab
                     case .notifications:
                         notificationsTab(settings: settings)
                     }
                 }
-                .padding(18)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
             }
+            .id(presentation.selectedTab)
+            .scrollBounceBehavior(.basedOnSize)
+
+            GlassDivider()
+            Text(versionLabel)
+                .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
+                .glassForeground(.secondary)
+                .frame(height: 29)
         }
-        .frame(width: 470, height: 420)
+        .frame(width: Self.windowSize.width, height: Self.windowSize.height)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .ignoresSafeArea(.container, edges: .top)
         .onChange(of: coordinator.snapshots[.geminiWeb]) { _, _ in
             presentation.webSessionCleared = false
         }
@@ -148,70 +161,106 @@ struct SettingsView: View {
         }
     }
 
+    private var versionLabel: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "1.1.0"
+        let build = info?["CFBundleVersion"] as? String ?? "2"
+        return "TokenBar  v\(version) (\(build))"
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 6) {
+            ForEach(SettingsTab.allCases) { tab in
+                let selected = presentation.selectedTab == tab
+                Button {
+                    presentation.selectedTab = tab
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: tab.symbol)
+                            .font(.system(size: 19, weight: .medium))
+                            .frame(height: 22)
+                        Text(tab.rawValue)
+                            .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                    }
+                    .foregroundStyle(selected && contrast != .increased ? Color.accentColor : .primary)
+                    .frame(width: 76, height: 55)
+                    .background {
+                        if selected {
+                            Color.clear.appleGlassCard(cornerRadius: 13)
+                                .matchedGeometryEffect(id: "tab", in: tabSelection)
+                        }
+                    }
+                }
+                .buttonStyle(.glassSurface)
+                .accessibilityLabel(tab.rawValue)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.88),
+                   value: presentation.selectedTab)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(reduceTransparency ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(.bar))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("设置类别")
+    }
+
     // MARK: - General
 
     private func generalTab(settings: AppSettings) -> some View {
         @Bindable var settings = settings
-        return VStack(alignment: .leading, spacing: 14) {
-            settingsGroup {
-                Toggle("桌面侧边悬浮胶囊", isOn: $settings.showFloatingHUD)
-                    .toggleStyle(.switch)
-                    .font(.system(size: 12.5, weight: .medium))
+        return VStack(alignment: .leading, spacing: 16) {
+            settingsGroup("显示方式") {
+                settingSwitch("桌面侧边悬浮胶囊", isOn: $settings.showFloatingHUD,
+                              hint: settings.showMenuBarExtra ? nil : "要隐藏悬浮条，请先开启菜单栏图标。")
                     .disabled(!settings.showMenuBarExtra)
 
-                if !settings.showMenuBarExtra {
-                    entryHint("要隐藏悬浮条，请先开启菜单栏图标。")
-                }
                 if settings.showFloatingHUD {
-                    Divider().opacity(0.45)
-
-                    HStack {
+                    HStack(spacing: 8) {
                         Text("停靠边缘")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
                         Spacer()
-                        Picker("停靠边缘", selection: $settings.hudDockEdge) {
-                            Text("左侧").tag(HUDDockEdge.left)
-                            Text("右侧").tag(HUDDockEdge.right)
+                        ForEach(HUDDockEdge.allCases, id: \.self) { edge in
+                            let title = edge == .left ? "左侧" : "右侧"
+                            PreviewChoice(title: "停靠\(title)", selected: settings.hudDockEdge == edge) {
+                                settings.hudDockEdge = edge
+                            } label: {
+                                HStack(spacing: 9) {
+                                    DesktopPreview(edge: edge)
+                                    Text(title)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                            }
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 140)
                     }
-
-                    Toggle("常驻显示百分比", isOn: $settings.hudAlwaysShowPercent)
-                        .toggleStyle(.switch)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                    settingSwitch("常驻显示百分比", isOn: $settings.hudAlwaysShowPercent)
                 }
-            }
-
-            settingsGroup {
-                Toggle("显示顶部菜单栏图标", isOn: $settings.showMenuBarExtra)
-                    .toggleStyle(.switch)
-                    .font(.system(size: 12.5, weight: .medium))
+                GlassDivider()
+                settingSwitch("显示顶部菜单栏图标", isOn: $settings.showMenuBarExtra,
+                              hint: settings.showFloatingHUD ? nil : "要隐藏菜单栏图标，请先开启悬浮条。")
                     .disabled(!settings.showFloatingHUD)
 
-                if !settings.showFloatingHUD {
-                    entryHint("要隐藏菜单栏图标，请先开启悬浮条。")
-                }
                 if settings.showMenuBarExtra {
-                    Divider().opacity(0.45)
-
                     HStack(spacing: 8) {
                         ForEach(MenuBarDisplayStyle.allCases, id: \.self) { style in
-                            menuBarStyleChip(style: style, selected: settings.menuBarStyle == style) {
+                            PreviewChoice(title: style.title, selected: settings.menuBarStyle == style) {
                                 settings.menuBarStyle = style
+                            } label: {
+                                VStack(spacing: 6) {
+                                    MenuStylePreview(style: style)
+                                    Text(style.title)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
                             }
                         }
                     }
                 }
             }
 
-            settingsGroup {
+            settingsGroup("刷新与启动") {
                 HStack {
                     Text("自动刷新")
-                        .font(.system(size: 12.5, weight: .medium))
                     Spacer()
                     Picker("刷新频率", selection: $settings.refreshIntervalMinutes) {
                         ForEach(AppSettings.refreshIntervalOptions, id: \.self) { minutes in
@@ -219,151 +268,62 @@ struct SettingsView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 110)
+                    .frame(width: 118)
                 }
-
-                Divider().opacity(0.45)
-
-                Toggle("登录时自动启动", isOn: $settings.launchAtLogin)
-                    .toggleStyle(.switch)
-                    .font(.system(size: 12.5, weight: .medium))
-
-                if let msg = settings.loginStatusMessage {
-                    Text(msg)
-                        .font(.system(size: 11))
-                        .glassForeground(Color(nsColor: .systemOrange))
+                GlassDivider()
+                settingSwitch("登录时自动启动", isOn: $settings.launchAtLogin)
+                if let message = settings.loginStatusMessage {
+                    Text(message)
+                        .font(.system(size: 11.5))
+                        .glassForeground(.orange)
                 }
                 if settings.launchAtLoginRequiresApproval {
                     Button("打开系统登录项设置") { SMAppService.openSystemSettingsLoginItems() }
-                        .controlSize(.small)
+                        .buttonStyle(.glassBordered)
                 }
             }
         }
     }
 
-    private func entryHint(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-    }
-
-    private func menuBarStyleChip(style: MenuBarDisplayStyle, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 7) {
-                menuBarMiniPreview(style: style)
-                    .frame(height: 22)
-                Text(style.title)
-                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? .primary : .secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 9)
-            .background {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.11) : Color.primary.opacity(0.03))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(selected ? Color.accentColor.opacity(0.50) : Color.primary.opacity(0.07), lineWidth: 1)
-                    }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(style.title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    @ViewBuilder
-    private func menuBarMiniPreview(style: MenuBarDisplayStyle) -> some View {
-        switch style {
-        case .barsOnly:
-            VStack(spacing: 2.5) {
-                miniPreviewBar(fraction: 0.88, color: Color(nsColor: .systemGreen))
-                miniPreviewBar(fraction: 0.62, color: Color(nsColor: .systemPurple))
-                miniPreviewBar(fraction: 1.0, color: Color(nsColor: .systemIndigo))
-            }
-            .frame(width: 22)
-        case .barsAndPercent:
-            HStack(spacing: 5) {
-                VStack(spacing: 2.5) {
-                    miniPreviewBar(fraction: 0.88, color: Color(nsColor: .systemGreen))
-                    miniPreviewBar(fraction: 0.62, color: Color(nsColor: .systemPurple))
-                    miniPreviewBar(fraction: 1.0, color: Color(nsColor: .systemIndigo))
+    private func settingSwitch(_ title: String, isOn: Binding<Bool>, hint: String? = nil) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                if let hint {
+                    Text(hint)
+                        .font(.system(size: 11.5))
+                        .glassForeground(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(width: 16)
-                Text("88·62·100")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
             }
-        case .iconOnly:
-            Image(systemName: "gauge.with.dots.needle.67percent")
-                .font(.system(size: 13, weight: .medium))
+            Spacer()
+            Toggle(title, isOn: isOn)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.small)
         }
-    }
-
-    private func miniPreviewBar(fraction: CGFloat, color: Color) -> some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.16))
-                Capsule().fill(color).frame(width: geo.size.width * fraction)
-            }
-        }
-        .frame(height: 2.5)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Providers
 
-    private func providersTab(settings: AppSettings) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            providerSettingsCard(
-                kind: .chatgpt,
-                sourceHint: "~/.codex/auth.json",
-                isEnabled: providerBinding(.chatgpt, settings: settings)
-            ) {
-                HStack {
-                    statusDotLabel(for: .chatgpt)
-                    Spacer()
-                    Button("检测") {
-                        Task { await coordinator.refresh(provider: .chatgpt) }
-                    }
-                    .controlSize(.small)
+    private var providersTab: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            providerSettingsCard(kind: .chatgpt, sourceHint: "~/.codex/auth.json") {
+                Button("检测连接", systemImage: "arrow.clockwise") {
+                    Task { await coordinator.refresh(provider: .chatgpt) }
                 }
             }
 
-            providerSettingsCard(
-                kind: .antigravity,
-                sourceHint: "~/.local/bin/agy",
-                isEnabled: providerBinding(.antigravity, settings: settings)
-            ) {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 6) {
-                        TextField("~/.local/bin/agy", text: $antigravityPathDraft)
-                            .accessibilityLabel("Antigravity CLI 路径")
-                            .onSubmit { applyAntigravityPath() }
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11, design: .monospaced))
-
-                        Button("选择…") {
-                            chooseAntigravityCLIFile()
-                        }
-                        .controlSize(.small)
-
-                        Button("检测") { applyAntigravityPath() }
-                        .controlSize(.small)
-                    }
-                    statusDotLabel(for: .antigravity)
-                }
+            providerSettingsCard(kind: .antigravity, sourceHint: "~/.local/bin/agy") {
+                pathEditor("~/.local/bin/agy", label: "Antigravity CLI 路径", draft: $antigravityPathDraft,
+                           choose: chooseAntigravityCLIFile, apply: applyAntigravityPath)
             }
 
-            providerSettingsCard(
-                kind: .geminiWeb,
-                sourceHint: "gemini.google.com/usage",
-                isEnabled: providerBinding(.geminiWeb, settings: settings)
-            ) {
+            providerSettingsCard(kind: .geminiWeb, sourceHint: "gemini.google.com/usage") {
                 HStack(spacing: 8) {
                     Button("登录 / 查看用量页", action: onOpenWebLogin)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(clearingWebSession)
-
+                        .buttonStyle(.glassProminent)
                     Button("清除会话") {
                         clearingWebSession = true
                         Task {
@@ -373,45 +333,32 @@ struct SettingsView: View {
                             await coordinator.refreshAfterCredentialChange(provider: .geminiWeb)
                         }
                     }
-                    .controlSize(.small)
-                    .disabled(clearingWebSession)
-
-                    Spacer()
-
                     if presentation.webSessionCleared {
-                        Text("已清除")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                    } else {
-                        statusDotLabel(for: .geminiWeb)
+                        Text("已清除").font(.system(size: 11.5)).foregroundStyle(.secondary)
                     }
                 }
+                .disabled(clearingWebSession)
             }
 
-            providerSettingsCard(
-                kind: .geminiLocal,
-                sourceHint: "旧版 Gemini CLI / Keychain",
-                isEnabled: providerBinding(.geminiLocal, settings: settings)
-            ) {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 6) {
-                        TextField("~/.gemini/oauth_creds.json", text: $geminiPathDraft)
-                            .accessibilityLabel("Gemini 凭证路径")
-                            .onSubmit { applyGeminiPath() }
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11, design: .monospaced))
-
-                        Button("选择…") { chooseGeminiCredsFile() }
-                            .controlSize(.small)
-                        Button("检测") { applyGeminiPath() }
-                            .controlSize(.small)
-                    }
-                    statusDotLabel(for: .geminiLocal)
-
-                    keychainSection
-                        .onAppear { performKeychain(.read) }
-                }
+            providerSettingsCard(kind: .geminiLocal, sourceHint: "旧版 Gemini CLI / Keychain") {
+                pathEditor("~/.gemini/oauth_creds.json", label: "Gemini 凭证路径", draft: $geminiPathDraft,
+                           choose: chooseGeminiCredsFile, apply: applyGeminiPath)
+                keychainSection.onAppear { performKeychain(.read) }
             }
+        }
+        .buttonStyle(.glassBordered)
+    }
+
+    private func pathEditor(_ placeholder: String, label: String, draft: Binding<String>,
+                            choose: @escaping () -> Void, apply: @escaping () -> Void) -> some View {
+        HStack(spacing: 7) {
+            TextField(placeholder, text: draft)
+                .accessibilityLabel(label)
+                .onSubmit(apply)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11.5, design: .monospaced))
+            Button("选择…", action: choose)
+            Button("检测", action: apply)
         }
     }
 
@@ -450,17 +397,13 @@ struct SettingsView: View {
         }
     }
 
-    private func statusDotLabel(for kind: ProviderKind) -> some View {
-        let snap = coordinator.snapshots[kind]
-        let connected = snap?.status == .connected
-        return HStack(spacing: 5) {
-            Circle()
-                .fill(connected ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))
-                .frame(width: 6, height: 6)
-            Text(connected ? "已连接" : (snap?.statusMessage ?? "未连接"))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+    private func connectionBadge(_ status: ProviderAuthStatus?) -> some View {
+        switch status {
+        case .connected: GlassBadge(text: "已连接", tint: .green, symbol: "checkmark.circle.fill")
+        case .needsAuth: GlassBadge(text: "待登录", tint: .orange, symbol: "person.crop.circle")
+        case .degraded: GlassBadge(text: "受限", tint: .orange, symbol: "exclamationmark.triangle.fill")
+        case .error: GlassBadge(text: "同步失败", tint: .red, symbol: "xmark.circle.fill")
+        case nil: GlassBadge(text: coordinator.isRefreshing ? "检测中" : "未连接", tint: .orange, symbol: "clock")
         }
     }
 
@@ -478,44 +421,40 @@ struct SettingsView: View {
     private func providerSettingsCard<Content: View>(
         kind: ProviderKind,
         sourceHint: String,
-        isEnabled: Binding<Bool>,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 9) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(kind.accentColor.opacity(0.13))
-                        .frame(width: 25, height: 25)
-                    ProviderBrandIcon(provider: kind, size: 14)
-                }
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(kind.displayName)
-                        .font(.system(size: 12.5, weight: .semibold))
+        let isEnabled = providerBinding(kind, settings: coordinator.settings)
+        let snapshot = coordinator.snapshots[kind]
+        return settingsGroup {
+            HStack(spacing: 10) {
+                ProviderBadge(provider: kind, size: 33)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(kind.displayName).font(.system(size: 13, weight: .semibold))
                     Text(sourceHint)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 11, design: .monospaced))
+                        .glassForeground(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-
                 Spacer()
-
+                if isEnabled.wrappedValue {
+                    connectionBadge(snapshot?.status)
+                }
                 Toggle("启用 \(kind.displayName)", isOn: isEnabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
             }
-
             if isEnabled.wrappedValue {
-                Divider().opacity(0.45)
+                GlassDivider()
+                if let snapshot, snapshot.status != .connected, let message = snapshot.statusMessage {
+                    Text(message)
+                        .font(.system(size: 11.5))
+                        .glassForeground(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 content()
             }
-        }
-        .padding(11)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.075), lineWidth: 0.6)
         }
     }
 
@@ -523,55 +462,52 @@ struct SettingsView: View {
 
     private func notificationsTab(settings: AppSettings) -> some View {
         @Bindable var settings = settings
-        return VStack(alignment: .leading, spacing: 14) {
-            settingsGroup {
-                Toggle("重置回满提醒", isOn: $settings.notifyOnReset)
-                    .toggleStyle(.switch)
-                    .font(.system(size: 12.5, weight: .medium))
-
-                Divider().opacity(0.45)
-
-                Toggle("低额度预警", isOn: $settings.notifyOnLowQuota)
-                    .toggleStyle(.switch)
-                    .font(.system(size: 12.5, weight: .medium))
+        return VStack(alignment: .leading, spacing: 16) {
+            settingsGroup("额度提醒") {
+                settingSwitch("重置回满提醒", isOn: $settings.notifyOnReset)
+                GlassDivider()
+                settingSwitch("低额度预警", isOn: $settings.notifyOnLowQuota)
 
                 if settings.notifyOnLowQuota {
-                    HStack(spacing: 10) {
-                        Text("阈值")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
+                    HStack(spacing: 14) {
+                        Text("剩余额度阈值").foregroundStyle(.secondary)
                         Slider(value: $settings.lowQuotaThresholdPercent, in: 5...30, step: 5)
                             .accessibilityLabel("低额度预警阈值")
                             .accessibilityValue("\(Int(settings.lowQuotaThresholdPercent))%")
                         Text("\(Int(settings.lowQuotaThresholdPercent))%")
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            .frame(width: 34, alignment: .trailing)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                            .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: settings.lowQuotaThresholdPercent)
+                            .frame(width: 38, alignment: .trailing)
                     }
                 }
             }
 
-            HStack(spacing: 10) {
-                Button("发送测试通知") {
-                    sendingNotification = true
-                    notificationResult = nil
-                    Task {
-                        notificationResult = await coordinator.sendTestNotification()
-                        sendingNotification = false
+            settingsGroup("通知测试") {
+                HStack(spacing: 10) {
+                    Button("发送测试通知", systemImage: "bell.badge") {
+                        sendingNotification = true
+                        notificationResult = nil
+                        Task {
+                            notificationResult = await coordinator.sendTestNotification()
+                            sendingNotification = false
+                        }
                     }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(sendingNotification)
+                    .buttonStyle(.glassBordered)
+                    .disabled(sendingNotification)
+                    .fixedSize()
 
-                if sendingNotification {
-                    ProgressView().controlSize(.mini)
-                } else if let notificationResult {
-                    notificationFeedback(notificationResult)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if sendingNotification {
+                        ProgressView().controlSize(.mini)
+                    } else if let notificationResult {
+                        notificationFeedback(notificationResult)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
             }
         }
     }
@@ -580,15 +516,15 @@ struct SettingsView: View {
     private func notificationFeedback(_ result: NotificationDeliveryResult) -> some View {
         switch result {
         case .delivered:
-            Text("已发送")
+            GlassBadge(text: "已发送", tint: .green, symbol: "checkmark.circle.fill")
         case .unauthorized:
-            Text("通知未授权")
+            GlassBadge(text: "通知未授权", tint: .orange, symbol: "exclamationmark.triangle.fill")
             Button("打开通知设置") {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
                     NSWorkspace.shared.open(url)
                 }
             }
-            .controlSize(.small)
+            .buttonStyle(.glassBordered)
         case .unsupportedEnvironment:
             Text("请以 TokenBar.app 形式运行后再试。")
         case .failed(let message):
@@ -596,15 +532,30 @@ struct SettingsView: View {
         }
     }
 
-    private func settingsGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            content()
-        }
-        .padding(12)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.075), lineWidth: 0.6)
+    private func settingsGroup<Content: View>(_ title: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        return VStack(alignment: .leading, spacing: 7) {
+            if let title {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.leading, 3)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                content()
+            }
+            .font(.system(size: 13))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
+            .background {
+                if reduceTransparency {
+                    shape.fill(Color(nsColor: .controlBackgroundColor))
+                } else {
+                    shape.fill(.white.opacity(scheme == .dark ? 0.055 : 0.55))
+                }
+                shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.60 : 0.13), lineWidth: 0.5)
+            }
         }
     }
 

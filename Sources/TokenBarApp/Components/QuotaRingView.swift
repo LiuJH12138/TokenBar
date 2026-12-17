@@ -2,77 +2,78 @@ import SwiftUI
 import TokenBarCore
 
 struct QuotaRingView: View {
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let provider: ProviderKind
     let quota: QuotaPresentation
-    let isSelected: Bool
-    let isHovered: Bool
-    let hasRecentReset: Bool
+    var isSelected = false
+    var isHovered = false
+    var hasRecentReset = false
     var diameter: CGFloat = 34
-
-    private var strokeWidth: CGFloat {
-        isSelected || isHovered ? 2.7 : 2.3
-    }
+    var dockEdge: HUDDockEdge?
 
     var body: some View {
-        let ringColor = quota.tint(for: provider, scheme: colorScheme)
-        let remainingFraction = quota.fillFraction
+        let tint = quota.tint(for: provider, scheme: scheme)
+        let active = isSelected || isHovered
+        let highContrast = contrast == .increased
+        let stroke = diameter * (active || highContrast ? 0.086 : 0.075)
+        let track = Circle().inset(by: stroke / 2)
+        let unavailable = quota.status == .needsAuth || quota.status == .error || quota.status == .degraded
+        let motion: Animation? = reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.77)
+
         ZStack {
-            // Subtle selection halo
-            if isSelected {
-                Circle()
-                    .fill(ringColor.opacity(colorScheme == .dark ? 0.16 : 0.12))
-                    .frame(width: diameter + 6, height: diameter + 6)
-            } else if hasRecentReset {
-                Circle()
-                    .stroke(Color(nsColor: .systemGreen).opacity(0.42), lineWidth: 1.1)
-                    .frame(width: diameter + 5, height: diameter + 5)
+            if hasRecentReset {
+                Circle().inset(by: -2).stroke(.green.opacity(0.65), lineWidth: 1)
             }
-
-            // Translucent glass inner medallion (lets wallpaper softly shine through)
             Circle()
-                .fill(Color.primary.opacity(isHovered || isSelected ? 0.08 : 0.04))
-                .overlay {
-                    Circle()
-                        .stroke(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.35), lineWidth: 0.5)
-                }
-                .frame(width: diameter - 4.5, height: diameter - 4.5)
+                .inset(by: stroke + 1.5)
+                .fill(LinearGradient(
+                    colors: [.white.opacity(scheme == .dark ? 0.12 : 0.64), tint.opacity(active ? 0.15 : 0.045)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                ))
+                .overlay(Circle().inset(by: stroke + 1.5).stroke(.primary.opacity(0.09), lineWidth: 0.5))
 
-            // Circular track
-            if quota.status == .needsAuth || quota.status == .error {
-                Circle()
-                    .stroke(
-                        ringColor.opacity(0.45),
-                        style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, dash: [2.8, 3.4])
-                    )
-                    .frame(width: diameter, height: diameter)
+            if unavailable {
+                track.stroke(tint.opacity(highContrast ? 1 : 0.67),
+                             style: StrokeStyle(lineWidth: stroke, lineCap: .round, dash: [2.4, 3.6]))
             } else {
-                Circle()
-                    .stroke(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10), lineWidth: strokeWidth)
-                    .frame(width: diameter, height: diameter)
+                track.stroke(
+                    LinearGradient(colors: [.primary.opacity(highContrast ? 0.42 : 0.18), .primary.opacity(0.08)],
+                                   startPoint: .top, endPoint: .bottom),
+                    lineWidth: stroke
+                )
+                .shadow(color: .white.opacity(scheme == .dark ? 0.14 : 0.70), radius: 0.4, y: 0.7)
             }
 
-            // Remaining quota arc (clean crisp stroke, gentle colored bloom, no dark shadow)
-            if remainingFraction > 0 {
-                Circle()
-                    .trim(from: 0, to: remainingFraction)
+            if quota.fillFraction > 0 {
+                track.trim(from: 0, to: quota.fillFraction)
                     .stroke(
-                        ringColor,
-                        style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
+                        LinearGradient(colors: [tint, tint.mix(with: .white, by: highContrast ? 0 : 0.19), tint],
+                                       startPoint: .leading, endPoint: .bottomTrailing),
+                        style: StrokeStyle(lineWidth: stroke, lineCap: .round)
                     )
                     .rotationEffect(.degrees(-90))
-                    .frame(width: diameter, height: diameter)
-                    .shadow(color: ringColor.opacity(isHovered || isSelected ? 0.42 : 0.22), radius: isHovered || isSelected ? 3.5 : 1.5)
-                    .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.84), value: remainingFraction)
+                    .shadow(color: tint.opacity(active ? 0.42 : 0.13), radius: active ? 3 : 1)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.44), value: quota.fillFraction)
             }
 
-            // Brand mark
             ProviderBrandIcon(provider: provider, size: diameter * 0.48)
-                .opacity(quota.status == .needsAuth ? 0.55 : 1.0)
+                .opacity(unavailable && !highContrast ? 0.68 : 1)
         }
-        .frame(width: diameter + 6, height: diameter + 6)
-        .scaleEffect(isHovered && !reduceMotion ? 1.06 : 1.0)
-        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.78), value: isHovered)
+        .frame(width: diameter, height: diameter)
+        .scaleEffect(reduceMotion ? 1 : (isHovered ? 1.055 : (isSelected ? 1.025 : 1)))
+        .overlay(alignment: dockEdge == .right ? .trailing : .leading) {
+            if isSelected, let dockEdge {
+                Capsule()
+                    .fill(highContrast ? Color.primary : tint)
+                    .frame(width: 2.5, height: 15)
+                    .offset(x: dockEdge == .right ? 6.5 : -6.5)
+                    .transition(.opacity)
+            }
+        }
+        .animation(motion, value: isHovered)
+        .animation(motion, value: isSelected)
+        .accessibilityHidden(true)
     }
 }
